@@ -88,7 +88,7 @@ Keep `os.environ["MYSQL_PASSWORD"]` in settings. Do not put your password in the
 The defaults are database `arca_dev`, user `arca_app`, host `127.0.0.1`, port `3306`.
 A `.env` file is not loaded automatically.
 
-## 6. Create tables and run
+## 6. Create tables
 
 The clone must include `accounts/migrations/0001_initial.py`.
 If it is missing, ask the model author to generate and commit it first.
@@ -97,10 +97,32 @@ If it is missing, ask the model author to generate and commit it first.
 .\.venv\Scripts\python.exe manage.py check
 .\.venv\Scripts\python.exe manage.py migrate --plan
 .\.venv\Scripts\python.exe manage.py migrate
+```
+
+`check` validates settings; `--plan` previews changes; `migrate` applies them to your local database.
+Use the committed migrations. Do not run `makemigrations` just to set up your clone.
+
+## 7. Create a local admin (optional)
+
+If you want to use Django's admin page:
+
+```powershell
+.\.venv\Scripts\python.exe manage.py createsuperuser
+```
+
+Follow the username, email, and password prompts. `createsuperuser` creates an application administrator
+in your local database, not a MySQL account. Choose your own password; this login is not shared through Git.
+You only need to do this once per local database.
+
+## 8. Run Django
+
+```powershell
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
+`runserver` starts the local development server.
 Open [127.0.0.1:8000](http://127.0.0.1:8000/). Stop with **Ctrl+C**.
+To manage users, open [127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/) and use your local admin login.
 
 ## Next time
 
