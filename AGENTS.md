@@ -4,6 +4,9 @@
 
 Arca is a self-hosted, multi-user NAS system with compression-aware redundancy.
 
+The submitted FYP title is **Web-Based NAS with Version Control**. Scoped linear
+delta versioning is a core requirement, not optional (see Section 27).
+
 The main goal is to investigate whether redundant NAS data can consume less physical storage by selectively compressing redundant copies while preserving recoverability and data integrity.
 
 Arca is NOT RAID1.
@@ -191,9 +194,19 @@ Storage separation should be logical through:
 - quotas
 - application metadata
 
-The system should support more than the four project developers.
+Supporting more than four application users is not a current deployment requirement.
 
 The development team and NAS users are separate concepts.
+
+Confirmed 2026-10-09: the current deployment has four application users with
+equal fixed quotas: each receives one quarter of the configured allocatable
+storage budget. The budget, exact quota size, and byte-accounting basis are
+not yet specified. Quotas include current files, retained history, and
+deleted-but-retained files. This is logical allocation, not disk partitions.
+Storage capacity is fixed. Disk administration (formatting, mounting,
+partitioning, or adding/removing disks through the Arca UI) is out of scope
+for now. Initial server storage setup remains an operator responsibility;
+application ownership, permissions, quotas, and capacity checks still apply.
 
 ## 9. Developer Accounts vs Arca Accounts
 
@@ -215,6 +228,13 @@ These accounts are NOT intended to become Arca's application-level user database
 Future Arca users should be created and authenticated through the application itself.
 
 A NAS user should not require an SSH account on the Debian server.
+
+Authenticated users must eventually be able to upload and manage files from
+anywhere over the public internet through HTTPS. Keep developer SSH access and
+MySQL private. This product requirement does not authorize exposing the current
+development server or changing networking without explicit approval.
+
+A mobile app is future work, not part of the current implementation scope.
 
 ## 10. Server Environment
 
@@ -405,7 +425,54 @@ Likely metadata includes:
 
 Exact database schema is not yet fixed.
 
+Confirmed 2026-10-07: the web file/folder tree must match real directories and
+filenames on primary storage, within each user's configured storage root.
+Database metadata tracks ownership and hierarchy; it is not a virtual-only
+folder tree. Rename operations must keep metadata and the primary filesystem
+consistent. This decision does not settle secondary-copy/delta layout or the
+unresolved version-chain direction.
+
+Confirmed 2026-10-14: folder names are case-sensitive. `Documents` and
+`documents` may coexist under the same parent. Validation and database
+uniqueness must preserve this naming rule; implementation is not implied.
+
 Do not prematurely lock the project into a complicated schema without considering the rest of the architecture.
+
+Confirmed 2026-10-09: the dashboard shows whole-NAS totals, with the logged-in
+user's personal quota shown separately. Aggregate totals do not grant access to
+other users' filenames or file contents; file listings and details still enforce
+ownership and permissions.
+
+Confirmed 2026-10-09: the dashboard references have two main protection
+layouts: all current files protected, or current files needing attention.
+Pending verification belongs to the attention layout. The user requested a
+root-level greeting/status `message` beside `scope` and `generated_at` in the
+proposed response. State field names, metrics collection, caching, and refresh
+intervals remain proposals; this does not authorize implementation.
+
+Confirmed 2026-10-09: system metrics are separate from the main dashboard
+API response and refresh independently. The finalized proposal uses
+`GET /api/dashboard/` and `GET /api/dashboard/system/`; route names, response
+schema, collection/cache implementation, and refresh intervals remain proposed.
+Both endpoints may belong to the `dashboard` app. No implementation is authorized.
+
+Confirmed 2026-10-10: the current frozen FYP app list is exactly six custom
+Django apps: `accounts`, `files`, `quotas`, `versions`, `storage`, `dashboard`.
+`storage` explicitly owns selective-compression decision logic, configurable
+policy, reusable compression/decompression, redundant copies, verification,
+capacity checks, and current-file recovery. `versions` owns delta/history
+orchestration and reuses compression primitives. The separate system metrics
+endpoint belongs to `dashboard`; folders belong to `files`. Ownership and
+permissions apply across operations. No additional custom app without a scope
+revision. This freezes app responsibilities, not unresolved algorithms,
+thresholds, quota accounting, chain direction/anchor, APIs, or deployment;
+it does not authorize implementation or introduce stretch features.
+
+Clarified 2026-10-09: current dashboard work is design review only. The user
+requested a table mapping the supplied Dashboard UI references to proposed API
+support. The earlier request to start with dashboard did not authorize app
+scaffolding or implementation. Do not offer setup commands or begin development
+unless the user asks for that; retain the user-controlled workflow in Section 22.
 
 ## 18. Core Backend Responsibilities
 
@@ -446,9 +513,11 @@ The following are CORE:
 - file recovery
 - dashboard/storage reporting
 
+- scoped linear file version control using xdelta3 deltas (Section 27)
+- authenticated public-internet user access over HTTPS
+
 The following are OPTIONAL / STRETCH:
 
-- advanced file versioning
 - filesystem snapshots
 - intelligent Safe Delete
 - machine-learning compression prediction
@@ -460,6 +529,9 @@ The following are OPTIONAL / STRETCH:
 
 Do not allow stretch features to block implementation of the core system.
 
+The scoped delta-versioning feature is core. Additional versioning features and
+snapshots are not authorized for its implementation; see Section 27.
+
 ## 20. Out-of-Scope Assumptions
 
 Do NOT assume:
@@ -467,7 +539,6 @@ Do NOT assume:
 - Arca uses RAID1
 - both HDDs must have identical capacity
 - every file should be compressed
-- four project developers means only four NAS users
 - every NAS user needs a Linux account
 - every developer edits the same server working tree
 - storage device names are permanently /dev/sda or /dev/sdb
@@ -524,6 +595,31 @@ Where:
         the SSH server service
 
 Do not assume the operator wants commands executed blindly.
+
+The user wants to learn by running commands and writing application code
+themselves. Guide one small step at a time and pause for their result/questions.
+Explain unfamiliar concepts and important flags, not basic sudo usage.
+
+In guided development, a continuation message confirms that the previous
+instructed step is complete. Proceed to the next step without reading back
+source files or running checks just to confirm those edits. Verify the
+user's completed edits only when explicitly requested.
+
+Confirmed 2026-10-14: implement only the agreed core features and the supporting
+logic needed for their correctness. Use the simplest approach that meets those
+requirements. Do not add speculative features or complexity for hypothetical
+future needs. Distinguish required behavior from implementation choices; explain
+the concrete need for any additional mechanism rather than presenting a chosen
+approach as a mandatory product requirement.
+
+Do not autonomously create apps, edit code, add models/migrations/tests, or change
+Git branches. General requests to start development mean guided steps unless
+the user clearly asks the assistant to perform a specific change. A supplied
+technical specification is not by itself permission to implement it.
+
+Read-only inspection and small temporary-file checks are allowed when relevant.
+Requested documentation updates are allowed, but do not include code changes,
+commits, pushes, or deployment operations.
 
 ## 23. Current Server State
 
@@ -584,3 +680,145 @@ Never sacrifice recoverability merely to achieve a better compression statistic.
 Use this as the canonical one-sentence description:
 
 > Arca is a self-hosted multi-user NAS that stores original files on primary storage and maintains verified redundant copies on secondary storage, selectively compressing those copies to reduce redundancy storage requirements while continuously reporting storage efficiency and data-protection coverage.
+
+## 27. Scoped File Version Control — Confirmed 2026-10-07
+
+This is NOT actual Git. History is linear: `v1 -> v2 -> v3 -> v4`.
+
+Use xdelta3, not a custom binary-diff algorithm:
+
+1. Generate a binary delta from an explicitly supplied base file and target file.
+2. Losslessly compress the generated delta, then store it as version history.
+3. Decompress the stored delta before xdelta3 applies it to the supplied base.
+4. Verify the reconstructed target's SHA-256 checksum against the actual file
+   version's recorded checksum, not the checksum of delta/compressed bytes.
+
+Do not store a complete new/old file for every historical revision instead of
+deltas. Temporary processing/reconstruction files are not retained versions.
+The post-delta compression algorithm has not yet been selected.
+
+Track version number, parent/previous version, delta location, raw delta size,
+compressed delta size, actual-version SHA-256 checksum, and creation timestamp.
+Persistent model/file relationships are not yet defined.
+
+Keep the implementation in a service layer, separate from API/views. Accept
+storage paths as configuration/function arguments; do not hard-code real HDD
+paths. Do not change unrelated Arca architecture.
+
+Before any authorized implementation, briefly explain which existing files will
+change, which files will be created, how xdelta3 is wrapped, and how compression
+and decompression are handled. The user currently wants to implement code
+themselves with step-by-step guidance; do not generate code in the checkout.
+
+Forward-delta versus reverse-delta storage and the full-file reconstruction
+anchor are undecided. The primitive must support explicit base -> target
+reconstruction independently. If full-chain wiring requires choosing a direction,
+STOP and ask the user. The chronological previous version must not silently be
+assumed to be the delta's reconstruction base.
+
+Do NOT add Git-like branches/merges/commits, snapshots, deduplication, chunking,
+retention policies, or additional versioning features. These exclusions apply to
+the NAS feature, not the team's source-code Git workflow. Secondary storage holds
+redundant representations and compressed version deltas; asymmetric capacity
+does not guarantee all data/history will fit.
+
+When implementation is authorized, use small temporary files for focused tests:
+generate v1 -> v2, reconstruct v2 byte-for-byte, verify SHA-256 validation,
+handle missing/corrupt deltas, and handle xdelta3 failures. Do not test on real
+user/HDD storage or add backend test files without authorization.
+
+## 28. Keep Project Instructions Aligned
+
+When a confirmed project scope or workflow changes, keep
+this file and the local context `AGENTS.md` aligned. The user explicitly requested
+these documentation updates. Preserve unrelated instructions and distinguish
+confirmed requirements from proposals and completed work.
+
+Do not copy private personal notes into this shared instruction file.
+
+For the lead developer's Fedora workspace, the companion instruction file is:
+
+    /home/aeugh/Documents/ChatGPT/arca-dev/AGENTS.md
+
+Its detailed versioning reference is:
+
+    /home/aeugh/Documents/ChatGPT/arca-dev/references/file-version-control.md
+
+If those local context files are unavailable on another machine, this repository
+file still contains the scoped requirements; ask about missing decisions rather
+than assuming the private context exists there. Do not commit or push updates
+unless explicitly requested.
+
+## 29. Overall Infrastructure Documentation — Confirmed 2026-10-09
+
+Infrastructure planning covers the server, application components, database,
+primary and secondary storage, redundancy, versioning, deployment, public
+HTTPS access, DNS/TLS, and private administration. Keep application coding
+in its existing development workflow. Public website access is required;
+SSH and MySQL remain private. No public ingress provider or method is agreed yet.
+
+The user requested recording infrastructure proposals and approved decisions
+in the backend `README.md`, and keeping it current whenever the agreed
+infrastructure changes. Label designs as **Proposed** until the
+user agrees; record **Agreed** decisions separately from **Implemented and
+verified** configuration. Include relevant constraints and verification gaps,
+preserve unrelated documentation, and never record credentials or secrets.
+Agreement on a design does not itself authorize changing the server, firewall,
+DNS, or exposing the current test application. Do not commit or push unless asked.
+
+## 30. Figma Design Workflow — Confirmed 2026-10-09
+
+A dedicated Figma design chat covers Arca's screen layouts, components,
+navigation, user flows, and prototypes. Keep the design consistent with confirmed
+product constraints. Discuss API needs when they affect the UI, and distinguish
+proposed designs from agreed designs and implemented behavior.
+
+Keep overall infrastructure work in its infrastructure chat and application
+coding in its existing development workflow. Dedicating a chat to design does
+not authorize application code or infrastructure changes.
+
+## 31. Files Development Scope — Confirmed 2026-10-13
+
+Confirmed 2026-10-13: the user approved the Files development baseline
+from the 2026-10-12 review of 98 frames across 17 `Files /` sections. Use the
+backend README's "Files development reference — agreed 2026-10-13" as the
+authoritative feature/method/route reference until the user revises it.
+
+The agreed Files-page operations are:
+
+- `GET /api/files/?folder_id={id}`; `GET /api/folders/?parent_id={id}`;
+  `GET /api/folders/{id}/` for browsing, destinations and breadcrumbs.
+- Search names, filter unprotected files and sort through existing listing
+  endpoints with query parameters; exact search scope/remaining parameters open.
+- `GET /api/files/{id}/` for metadata, uploader, current version, SHA-256,
+  compression and protection information.
+- `POST /api/files/` for new uploads and Keep Both with
+  `conflict_action=keep_both`; choose a collision-free suffixed filename.
+- `PUT /api/files/{id}/content/` for replacement preserving version history.
+- `GET /api/files/{id}/download/` for current download and
+  `POST /api/files/download/` with a `file_ids` array for one selected-file ZIP.
+- `PATCH /api/files/{id}/` with `name` for rename or `folder_id` for move;
+  `DELETE /api/files/{id}/` for selected-file deletion.
+- `POST /api/folders/` for named folder creation.
+- `GET /api/files/{id}/versions/` for history and
+  `GET /api/files/{id}/versions/{version_id}/download/` for historical download.
+
+Back/Forward, Refresh, grid/list, selection, drag-and-drop and modal controls
+reuse these APIs or operate in the frontend. Upload finished, backup processing
+and verification finished are distinct; yellow pending-verification files stay
+unprotected. `storage` owns internal selective-compression decisions, lossless
+compression/decompression, redundancy and verification. `versions` owns history.
+The Files frontend can consume other apps' endpoints; app names are responsibility
+boundaries rather than frontend-page boundaries.
+
+Cancel Upload effects on already accepted files and the delete warning "restore
+this file only once" remain unresolved. Do not infer an undelete API or policy.
+Response schemas, replacement preconditions/failure handling, search scope,
+quota accounting, storage-bar scope, ZIP limits, compression algorithm/thresholds
+and version-chain direction/anchor remain open where not explicitly agreed.
+Supporting account/quota/dashboard routes and detailed implementation examples
+retain their existing proposal status. Extra Files-page actions or route changes
+require a user scope revision. The six-app list stays unchanged; earlier broader
+folder/version responsibilities are not erased, but their unlisted APIs are not
+approved by this Files baseline. This is a development reference, not evidence
+of implementation or authorization to edit application code, commit or deploy.

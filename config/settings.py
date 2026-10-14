@@ -16,6 +16,17 @@ from pathlib import Path
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+PRIMARY_STORAGE_PATH = (
+    Path(
+        os.environ.get(
+            "PRIMARY_STORAGE_PATH",
+            str(BASE_DIR.parent / "test-storage" / "primary"),
+        )
+    )
+    .expanduser()
+    .resolve()
+)
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
@@ -39,6 +50,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "accounts.apps.AccountsConfig",
+    "files.apps.FilesConfig",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
