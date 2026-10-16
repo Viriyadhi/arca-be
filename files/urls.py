@@ -2,6 +2,7 @@ from django.urls import path
 
 from .views import (
     file_detail_view,
+    file_download_view,
     files_view,
     folder_detail_view,
     folders_view,
@@ -17,5 +18,10 @@ urlpatterns = [
         "files/<int:file_id>/",
         file_detail_view,
         name="file-detail",
+    ),
+    path(
+        "files/<int:file_id>/download/",
+        file_download_view,
+        name="file-download",
     ),
 ]

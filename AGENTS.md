@@ -784,6 +784,12 @@ from the 2026-10-12 review of 98 frames across 17 `Files /` sections. Use the
 backend README's "Files development reference — agreed 2026-10-13" as the
 authoritative feature/method/route reference until the user revises it.
 
+Confirmed 2026-10-16: read-only inspection of the Arca Figma design is authorized
+whenever needed during Files development to clarify intended user flows and
+avoid adding unrequested functionality. The agreed Files baseline remains the
+scope authority; newly observed UI details do not automatically approve extra
+features or routes. This authorization covers design inspection, not Figma edits.
+
 The agreed Files-page operations are:
 
 - `GET /api/files/?folder_id={id}`; `GET /api/folders/?parent_id={id}`;

@@ -1,18 +1,22 @@
 import json
-from multiprocessing import Value
+import logging
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import JsonResponse
+from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_GET, require_http_methods
 
 from .services import (
     create_folder,
     get_file,
+    get_file_path,
     get_folder,
     get_folder_breadcrumbs,
     list_files,
     list_folders,
+    upload_file,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @require_http_methods(["GET", "POST"])
@@ -101,6 +105,51 @@ def folder_detail_view(request, folder_id):
     )
 
 
+@require_GET
+def file_download_view(request, file_id):
+    user = request.user
+
+    if not user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to download this file."},
+            status=401,
+        )
+
+    try:
+        stored_file = get_file(user, file_id)
+        file_path = get_file_path(user, stored_file)
+        file_contents = file_path.open("rb")
+
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access this file."},
+            status=403,
+        )
+    except ValidationError as error:
+        return JsonResponse(
+            {"errors": error.messages},
+            status=404,
+        )
+    except (FileNotFoundError, IsADirectoryError):
+        return JsonResponse(
+            {"error": "The file's contents are unavailable on storage."},
+            status=404,
+        )
+    except OSError:
+        logger.exception("File could not be opened for download.")
+
+        return JsonResponse(
+            {"error": "The file could not be opened. Please try again later."},
+            status=503,
+        )
+
+    return FileResponse(
+        file_contents,
+        as_attachment=True,
+        filename=file_path.name,
+    )
+
+
 def create_folder_response(request):
     try:
         folder_details = json.loads(request.body)
@@ -167,7 +216,89 @@ def create_folder_response(request):
     )
 
 
-@require_GET
+def upload_file_response(request):
+    uploaded_files = request.FILES.getlist("file")
+
+    if len(uploaded_files) != 1:
+        return JsonResponse(
+            {"error": "Choose one file to upload."},
+            status=400,
+        )
+
+    requested_folder = request.POST.get("folder_id")
+    folder_id = None
+
+    if requested_folder is not None:
+        try:
+            folder_id = int(requested_folder)
+
+            if folder_id <= 0:
+                raise ValueError
+        except ValueError:
+            return JsonResponse(
+                {"error": "The folder ID must be a positive whole number."},
+                status=400,
+            )
+
+    conflict_action = request.POST.get("conflict_action")
+
+    if conflict_action not in (None, "keep_both"):
+        return JsonResponse(
+            {"error": "Use keep_both or leave out conflict_action."},
+            status=400,
+        )
+
+    try:
+        destination_folder = None
+
+        if folder_id is not None:
+            destination_folder = get_folder(
+                request.user,
+                folder_id,
+            )
+
+        stored_file = upload_file(
+            owner=request.user,
+            uploaded_file=uploaded_files[0],
+            folder=destination_folder,
+            keep_both=conflict_action == "keep_both",
+        )
+
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access storage."},
+            status=403,
+        )
+    except ValidationError as error:
+        return JsonResponse(
+            {"errors": error.messages},
+            status=400,
+        )
+    except OSError:
+        logger.exception("Upload could not be saved to primary storage.")
+
+        return JsonResponse(
+            {"error": "The file could not be saved to storage."},
+            status=503,
+        )
+
+    return JsonResponse(
+        {
+            "file": {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "size_bytes": stored_file.size_bytes,
+                "sha256": stored_file.sha256,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+            }
+        },
+        status=201,
+    )
+
+
+@require_http_methods(["GET", "POST"])
 def files_view(request):
     user = request.user
 
@@ -176,6 +307,9 @@ def files_view(request):
             {"error": "Please sign in to view your files."},
             status=401,
         )
+
+    if request.method == "POST":
+        return upload_file_response(request)
 
     requested_folder = request.GET.get("folder_id")
     folder_id = None
