@@ -7,6 +7,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from .services import (
     create_folder,
+    get_file,
     get_folder,
     get_folder_breadcrumbs,
     list_files,
@@ -219,3 +220,41 @@ def files_view(request):
         )
 
     return JsonResponse({"files": file_items})
+
+
+@require_GET
+def file_detail_view(request, file_id):
+    user = request.user
+
+    if not user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to view this file."},
+            status=401,
+        )
+
+    try:
+        stored_file = get_file(user, file_id)
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access storage."},
+            status=403,
+        )
+    except ValidationError as error:
+        return JsonResponse(
+            {"errors": error.message_dict},
+            status=404,
+        )
+
+    return JsonResponse(
+        {
+            "file": {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "size_bytes": stored_file.size_bytes,
+                "sha256": stored_file.sha256,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+            }
+        }
+    )
