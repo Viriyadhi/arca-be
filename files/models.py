@@ -98,3 +98,99 @@ class Folder(models.Model):
                 raise ValidationError(
                     {"name": "A folder with this name already exists here."}
                 )
+
+
+class File(models.Model):
+    owner_id: int | None
+    folder_id: int | None
+
+    objects = models.Manager()
+
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        related_name="files",
+    )
+
+    folder = models.ForeignKey(
+        Folder,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="files",
+    )
+
+    name = models.CharField(
+        max_length=255,
+        db_collation="utf8mb4_0900_bin",
+    )
+
+    size_bytes = models.PositiveBigIntegerField()
+    sha256 = models.CharField(max_length=64)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints: ClassVar[list[models.UniqueConstraint]] = [
+            models.UniqueConstraint(
+                "owner",
+                Coalesce(
+                    "folder",
+                    models.Value(0),
+                    output_field=models.BigIntegerField(),
+                ),
+                "name",
+                name="files_file_name_per_folder",
+            ),
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+
+        file_name = cast(str, self.name) or ""
+
+        if (
+            not file_name.strip()
+            or file_name in {".", ".."}
+            or any(char in file_name for char in ("/", "\\", "\x00"))
+        ):
+            raise ValidationError({"name": "Enter a file name without folder paths."})
+
+        if self.owner_id is None:
+            return
+
+        if self.folder_id is not None:
+            try:
+                containing_folder = cast(Folder, self.folder)
+            except ObjectDoesNotExist:
+                raise ValidationError(
+                    {"folder": "Folder not found in your storage."}
+                ) from None
+
+            if containing_folder.owner_id != self.owner_id:
+                raise ValidationError({"folder": "Folder not found in your storage."})
+
+        name_taken = (
+            File.objects.filter(
+                owner_id=self.owner_id,
+                folder_id=self.folder_id,
+                name=file_name,
+            )
+            .exclude(pk=self.pk)
+            .exists()
+        )
+
+        if name_taken:
+            raise ValidationError(
+                {"name": "A file with this name already exists here."}
+            )
+
+        folder_name_taken = Folder.objects.filter(
+            owner_id=self.owner_id,
+            parent_id=self.folder_id,
+            name=file_name,
+        ).exists()
+
+        if folder_name_taken:
+            raise ValidationError({"name": "A folder already uses this name here."})

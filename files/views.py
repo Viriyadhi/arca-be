@@ -9,6 +9,7 @@ from .services import (
     create_folder,
     get_folder,
     get_folder_breadcrumbs,
+    list_files,
     list_folders,
 )
 
@@ -163,3 +164,58 @@ def create_folder_response(request):
         },
         status=201,
     )
+
+
+@require_GET
+def files_view(request):
+    user = request.user
+
+    if not user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to view your files."},
+            status=401,
+        )
+
+    requested_folder = request.GET.get("folder_id")
+    folder_id = None
+
+    if requested_folder is not None:
+        try:
+            folder_id = int(requested_folder)
+
+            if folder_id <= 0:
+                raise ValueError
+        except ValueError:
+            return JsonResponse(
+                {"error": "The folder ID must be a positive whole number."},
+                status=400,
+            )
+
+    try:
+        files = list_files(user, folder_id)
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access storage."},
+            status=403,
+        )
+    except ValidationError as error:
+        return JsonResponse(
+            {"errors": error.message_dict},
+            status=404,
+        )
+
+    file_items = []
+
+    for stored_file in files:
+        file_items.append(
+            {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "size_bytes": stored_file.size_bytes,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+            }
+        )
+
+    return JsonResponse({"files": file_items})

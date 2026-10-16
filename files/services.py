@@ -1,7 +1,6 @@
 import logging
 from contextlib import AbstractContextManager
 from pathlib import Path
-from re import A
 from typing import cast
 
 from django.conf import settings
@@ -16,7 +15,7 @@ from django.core.exceptions import (
 from django.db import transaction
 from django.db.models import Q, QuerySet
 
-from .models import Folder
+from .models import File, Folder
 
 logger = logging.getLogger(__name__)
 
@@ -251,8 +250,8 @@ def get_folder_breadcrumbs(
     current_folder = get_folder(owner, folder_id)
 
     while True:
-        if current_folder.ok in visited_folder_ids:
-            raise ValidationError({"folder_id": "location incvalid."})
+        if current_folder.pk in visited_folder_ids:
+            raise ValidationError({"folder_id": "This folder's location is invalid."})
 
         visited_folder_ids.add(current_folder.pk)
 
@@ -265,10 +264,80 @@ def get_folder_breadcrumbs(
 
         if current_folder.parent_id is None:
             break
+
         current_folder = get_folder(
             owner,
             current_folder.parent_id,
         )
 
-        breadcrumbs.reverse()
-        return breadcrumbs
+    breadcrumbs.reverse()
+    return breadcrumbs
+
+
+def get_file_path(
+    owner: AbstractBaseUser | AnonymousUser,
+    stored_file: File,
+) -> Path:
+    get_user_storage_root(owner)
+
+    if stored_file.owner_id != owner.pk:
+        raise PermissionDenied("File not found in your storage.")
+
+    file_name = cast(str, stored_file.name) or ""
+
+    if (
+        not file_name.strip()
+        or file_name in {".", ".."}
+        or any(char in file_name for char in ("/", "\\", "\x00"))
+    ):
+        raise ValidationError({"name": "The stored file name is invalid."})
+
+    try:
+        containing_folder = cast(
+            "Folder | None",
+            stored_file.folder,
+        )
+    except ObjectDoesNotExist:
+        raise ValidationError(
+            {"folder": "The file's folder no longer exists."}
+        ) from None
+
+    folder_path = get_folder_path(owner, containing_folder)
+    file_path = folder_path / file_name
+
+    if file_path.is_symlink():
+        raise ValidationError("The file path cannot be a symbolic link.")
+
+    return file_path
+
+
+def get_file(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+) -> File:
+    get_user_storage_root(owner)
+
+    try:
+        stored_file = File.objects.get(
+            pk=file_id,
+            owner_id=owner.pk,
+        )
+    except ObjectDoesNotExist:
+        raise ValidationError({"file_id": "File not found in your storage."}) from None
+
+    return stored_file
+
+
+def list_files(
+    owner: AbstractBaseUser | AnonymousUser,
+    folder_id: int | None = None,
+) -> QuerySet:
+    get_user_storage_root(owner)
+
+    if folder_id is not None:
+        get_folder(owner, folder_id)
+
+    return File.objects.filter(
+        owner_id=owner.pk,
+        folder_id=folder_id,
+    ).order_by("name")
