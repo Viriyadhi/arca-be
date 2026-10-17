@@ -3,8 +3,10 @@ import os
 from contextlib import AbstractContextManager
 from hashlib import sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from typing import cast
+from shutil import copyfileobj
+from tempfile import NamedTemporaryFile, TemporaryFile
+from typing import BinaryIO, cast
+from zipfile import ZIP_STORED, ZipFile
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -18,6 +20,7 @@ from django.core.exceptions import (
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.db.models import Q, QuerySet
+from django.db.models.functions import Lower
 
 from .models import File, Folder
 
@@ -335,14 +338,26 @@ def get_file(
 def list_files(
     owner: AbstractBaseUser | AnonymousUser,
     folder_id: int | None = None,
+    search: str = "",
 ) -> QuerySet:
     get_user_storage_root(owner)
+
+    user_files = File.objects.filter(owner_id=owner.pk)
+    search_text = search.strip().lower()
+
+    if search_text:
+        matching_files = user_files.alias(
+            search_name=Lower("name"),
+        )
+
+        return matching_files.filter(
+            search_name__contains=search_text,
+        ).order_by("name")
 
     if folder_id is not None:
         get_folder(owner, folder_id)
 
-    return File.objects.filter(
-        owner_id=owner.pk,
+    return user_files.filter(
         folder_id=folder_id,
     ).order_by("name")
 
@@ -580,3 +595,340 @@ def upload_file(
             temporary_path.unlink(missing_ok=True)
         except OSError:
             logger.exception("Could not remove the temporary upload file.")
+
+
+def _cleanup_file_rename(
+    owner: AbstractBaseUser,
+    folder_id: int | None,
+    old_name: str,
+    new_name: str,
+    source_stat: os.stat_result,
+) -> None:
+    with cast(
+        AbstractContextManager[None],
+        transaction.atomic(durable=True),
+    ):
+        get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+
+        containing_folder = None
+
+        if folder_id is not None:
+            containing_folder = Folder.objects.get(
+                pk=folder_id,
+                owner_id=owner.pk,
+            )
+
+        folder_path = get_folder_path(owner, containing_folder)
+
+        for name in (old_name, new_name):
+            file_exists = File.objects.filter(
+                owner_id=owner.pk,
+                folder_id=folder_id,
+                name=name,
+            ).exists()
+
+            folder_exists = Folder.objects.filter(
+                owner_id=owner.pk,
+                parent_id=folder_id,
+                name=name,
+            ).exists()
+
+            if file_exists or folder_exists:
+                continue
+
+            path = folder_path / name
+
+            try:
+                current_stat = path.lstat()
+            except FileNotFoundError:
+                continue
+
+            if (current_stat.st_dev, current_stat.st_ino) == (
+                source_stat.st_dev,
+                source_stat.st_ino,
+            ):
+                path.unlink()
+
+
+def rename_file(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+    new_name: str,
+) -> File:
+    get_user_storage_root(owner)
+
+    locked_owner: AbstractBaseUser | None = None
+    old_name: str | None = None
+    folder_id: int | None = None
+    source_stat: os.stat_result | None = None
+    new_link_created = False
+
+    try:
+        with cast(
+            AbstractContextManager[None],
+            transaction.atomic(durable=True),
+        ):
+            try:
+                locked_owner = cast(
+                    AbstractBaseUser,
+                    get_user_model()
+                    ._default_manager.select_for_update()
+                    .get(pk=owner.pk),
+                )
+            except ObjectDoesNotExist:
+                raise PermissionDenied("The account is unavailable.") from None
+
+            get_user_storage_root(locked_owner)
+
+            try:
+                stored_file = File.objects.select_for_update().get(
+                    pk=file_id,
+                    owner_id=locked_owner.pk,
+                )
+            except ObjectDoesNotExist:
+                raise ValidationError(
+                    {"file_id": "File not found in your storage."}
+                ) from None
+
+            old_name = cast(str, stored_file.name)
+            folder_id = stored_file.folder_id
+
+            if new_name == old_name:
+                return stored_file
+
+            old_path = get_file_path(locked_owner, stored_file)
+
+            stored_file.name = new_name
+            stored_file.full_clean()
+
+            new_path = get_file_path(locked_owner, stored_file)
+            source_stat = old_path.stat()
+
+            try:
+                os.link(old_path, new_path)
+            except FileExistsError:
+                raise ValidationError(
+                    {"name": "A file or folder already uses this name."}
+                ) from None
+
+            new_link_created = True
+            stored_file.save(update_fields=["name", "updated_at"])
+            return stored_file
+
+    finally:
+        if (
+            new_link_created
+            and locked_owner is not None
+            and old_name is not None
+            and source_stat is not None
+        ):
+            try:
+                _cleanup_file_rename(
+                    locked_owner,
+                    folder_id,
+                    old_name,
+                    new_name,
+                    source_stat,
+                )
+            except Exception:
+                logger.exception(
+                    "File rename cleanup could not complete; review storage state."
+                )
+
+
+def _cleanup_file_move(
+    owner: AbstractBaseUser,
+    old_folder_id: int | None,
+    new_folder_id: int | None,
+    file_name: str,
+    source_stat: os.stat_result,
+) -> None:
+    with cast(
+        AbstractContextManager[None],
+        transaction.atomic(durable=True),
+    ):
+        get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+
+        for folder_id in (old_folder_id, new_folder_id):
+            file_exists = File.objects.filter(
+                owner_id=owner.pk,
+                folder_id=folder_id,
+                name=file_name,
+            ).exists()
+
+            folder_exists = Folder.objects.filter(
+                owner_id=owner.pk,
+                parent_id=folder_id,
+                name=file_name,
+            ).exists()
+
+            if file_exists or folder_exists:
+                continue
+
+            containing_folder = None
+
+            if folder_id is not None:
+                containing_folder = get_folder(owner, folder_id)
+
+            file_path = get_folder_path(owner, containing_folder) / file_name
+
+            try:
+                current_stat = file_path.lstat()
+            except FileNotFoundError:
+                continue
+
+            if (current_stat.st_dev, current_stat.st_ino) == (
+                source_stat.st_dev,
+                source_stat.st_ino,
+            ):
+                file_path.unlink()
+
+
+def move_file(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+    folder_id: int | None,
+) -> File:
+    get_user_storage_root(owner)
+
+    locked_owner: AbstractBaseUser | None = None
+    old_folder_id: int | None = None
+    file_name: str | None = None
+    source_stat: os.stat_result | None = None
+    new_link_created = False
+
+    try:
+        with cast(
+            AbstractContextManager[None],
+            transaction.atomic(durable=True),
+        ):
+            try:
+                locked_owner = cast(
+                    AbstractBaseUser,
+                    get_user_model()
+                    ._default_manager.select_for_update()
+                    .get(pk=owner.pk),
+                )
+            except ObjectDoesNotExist:
+                raise PermissionDenied("The account is unavailable.") from None
+
+            get_user_storage_root(locked_owner)
+
+            try:
+                stored_file = File.objects.select_for_update().get(
+                    pk=file_id,
+                    owner_id=locked_owner.pk,
+                )
+            except ObjectDoesNotExist:
+                raise ValidationError(
+                    {"file_id": "File not found in your storage."}
+                ) from None
+
+            destination_folder = None
+
+            if folder_id is not None:
+                destination_folder = get_folder(
+                    locked_owner,
+                    folder_id,
+                )
+
+            old_folder_id = stored_file.folder_id
+
+            if old_folder_id == folder_id:
+                return stored_file
+
+            file_name = cast(str, stored_file.name)
+            old_path = get_file_path(locked_owner, stored_file)
+
+            destination_path = get_folder_path(
+                locked_owner,
+                destination_folder,
+            )
+
+            if not destination_path.is_dir():
+                raise FileNotFoundError(
+                    "The destination folder is unavailable on storage."
+                )
+
+            stored_file.folder = destination_folder
+            stored_file.full_clean()
+
+            new_path = get_file_path(locked_owner, stored_file)
+            source_stat = old_path.stat()
+
+            try:
+                os.link(old_path, new_path)
+            except FileExistsError:
+                raise ValidationError(
+                    {
+                        "folder_id": (
+                            "The destination already contains a file "
+                            "or folder with this name."
+                        )
+                    }
+                ) from None
+
+            new_link_created = True
+            stored_file.save(update_fields=["folder", "updated_at"])
+
+            return stored_file
+    finally:
+        if (
+            new_link_created
+            and locked_owner is not None
+            and file_name is not None
+            and source_stat is not None
+        ):
+            try:
+                _cleanup_file_move(
+                    locked_owner,
+                    old_folder_id,
+                    folder_id,
+                    file_name,
+                    source_stat,
+                )
+            except Exception:
+                logger.exception(
+                    "File move cleanup could not complete; review storage state."
+                )
+
+
+def create_download_zip(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_ids: list[int],
+) -> BinaryIO:
+    user_root = get_folder_path(owner)
+
+    if not file_ids:
+        raise ValidationError({"file_ids": "Choose at least one file to download."})
+
+    selected_files = [get_file(owner, file_id) for file_id in dict.fromkeys(file_ids)]
+
+    archive_file = TemporaryFile(mode="w+b")  # noqa: SIM115
+
+    try:
+        with ZipFile(
+            archive_file,
+            mode="w",
+            compression=ZIP_STORED,
+        ) as archive:
+            for stored_file in selected_files:
+                file_path = get_file_path(owner, stored_file)
+                archive_name = file_path.relative_to(user_root).as_posix()
+
+                with (
+                    file_path.open("rb") as source,
+                    archive.open(
+                        archive_name,
+                        mode="w",
+                        force_zip64=True,
+                    ) as destination,
+                ):
+                    copyfileobj(source, destination)
+
+        archive_file.seek(0)
+        return archive_file
+
+    except Exception:
+        archive_file.close()
+        raise

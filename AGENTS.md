@@ -795,7 +795,9 @@ The agreed Files-page operations are:
 - `GET /api/files/?folder_id={id}`; `GET /api/folders/?parent_id={id}`;
   `GET /api/folders/{id}/` for browsing, destinations and breadcrumbs.
 - Search names, filter unprotected files and sort through existing listing
-  endpoints with query parameters; exact search scope/remaining parameters open.
+  endpoints with query parameters. Confirmed 2026-10-17: filename search covers
+  the signed-in user's files across all folders in their own storage, regardless
+  of the folder currently being viewed. Remaining parameters are still open.
 - `GET /api/files/{id}/` for metadata, uploader, current version, SHA-256,
   compression and protection information.
 - `POST /api/files/` for new uploads and Keep Both with
@@ -819,7 +821,7 @@ boundaries rather than frontend-page boundaries.
 
 Cancel Upload effects on already accepted files and the delete warning "restore
 this file only once" remain unresolved. Do not infer an undelete API or policy.
-Response schemas, replacement preconditions/failure handling, search scope,
+Response schemas, replacement preconditions/failure handling,
 quota accounting, storage-bar scope, ZIP limits, compression algorithm/thresholds
 and version-chain direction/anchor remain open where not explicitly agreed.
 Supporting account/quota/dashboard routes and detailed implementation examples

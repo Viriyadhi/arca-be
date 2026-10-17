@@ -6,13 +6,14 @@ from .views import (
     files_view,
     folder_detail_view,
     folders_view,
+    selected_files_download_view,
 )
 
 app_name = "files"
 
 urlpatterns = [
     path("folders/", folders_view, name="folder-list"),
-    path("folder/<int:folder_id>/", folder_detail_view, name="folder-detail"),
+    path("folders/<int:folder_id>/", folder_detail_view, name="folder-detail"),
     path("files/", files_view, name="file-list"),
     path(
         "files/<int:file_id>/",
@@ -23,5 +24,10 @@ urlpatterns = [
         "files/<int:file_id>/download/",
         file_download_view,
         name="file-download",
+    ),
+    path(
+        "files/download/",
+        selected_files_download_view,
+        name="file-download-selected",
     ),
 ]

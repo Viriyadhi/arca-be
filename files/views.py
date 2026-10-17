@@ -3,9 +3,14 @@ import logging
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import FileResponse, JsonResponse
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import (
+    require_GET,
+    require_http_methods,
+    require_POST,
+)
 
 from .services import (
+    create_download_zip,
     create_folder,
     get_file,
     get_file_path,
@@ -13,6 +18,8 @@ from .services import (
     get_folder_breadcrumbs,
     list_files,
     list_folders,
+    move_file,
+    rename_file,
     upload_file,
 )
 
@@ -356,7 +363,7 @@ def files_view(request):
     return JsonResponse({"files": file_items})
 
 
-@require_GET
+@require_http_methods(["GET", "PATCH"])
 def file_detail_view(request, file_id):
     user = request.user
 
@@ -365,6 +372,9 @@ def file_detail_view(request, file_id):
             {"error": "Please sign in to view this file."},
             status=401,
         )
+
+    if request.method == "PATCH":
+        return update_file_response(request, file_id)
 
     try:
         stored_file = get_file(user, file_id)
@@ -391,4 +401,176 @@ def file_detail_view(request, file_id):
                 "updated_at": stored_file.updated_at,
             }
         }
+    )
+
+
+def update_file_response(request, file_id):
+    try:
+        file_changes = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse(
+            {"error": "Send the file changes as valid JSON."},
+            status=400,
+        )
+
+    if not isinstance(file_changes, dict) or set(file_changes) not in (
+        {"name"},
+        {"folder_id"},
+    ):
+        return JsonResponse(
+            {"error": "Send either name to rename or folder_id to move."},
+            status=400,
+        )
+
+    new_name = file_changes.get("name")
+    folder_id = file_changes.get("folder_id")
+
+    if "name" in file_changes and not isinstance(new_name, str):
+        return JsonResponse(
+            {"error": "Enter the new filename as text."},
+            status=400,
+        )
+
+    if folder_id is not None and (
+        isinstance(folder_id, bool) or not isinstance(folder_id, int) or folder_id <= 0
+    ):
+        return JsonResponse(
+            {
+                "error": (
+                    "Use a positive whole number for the folder ID, "
+                    "or null to move to your storage root."
+                )
+            },
+            status=400,
+        )
+
+    try:
+        if isinstance(new_name, str):
+            stored_file = rename_file(
+                owner=request.user,
+                file_id=file_id,
+                new_name=new_name,
+            )
+        else:
+            stored_file = move_file(
+                owner=request.user,
+                file_id=file_id,
+                folder_id=folder_id,
+            )
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access this file."},
+            status=403,
+        )
+    except ValidationError as error:
+        field_errors = getattr(error, "error_dict", {})
+        status_code = 404 if "file_id" in field_errors else 400
+
+        return JsonResponse(
+            {"errors": error.messages},
+            status=status_code,
+        )
+    except FileNotFoundError:
+        return JsonResponse(
+            {"error": "The file or destination folder is unavailable on storage."},
+            status=404,
+        )
+    except OSError:
+        logger.exception("File could not be updated on primary storage.")
+
+        return JsonResponse(
+            {"error": "The file could not be updated on storage."},
+            status=503,
+        )
+
+    return JsonResponse(
+        {
+            "file": {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "size_bytes": stored_file.size_bytes,
+                "sha256": stored_file.sha256,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+            }
+        }
+    )
+
+
+@require_POST
+def selected_files_download_view(request):
+    if not request.user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to download your files."},
+            status=401,
+        )
+
+    try:
+        download_details = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse(
+            {"error": "Send the selected file IDs as valid JSON."},
+            status=400,
+        )
+
+    if not isinstance(download_details, dict):
+        return JsonResponse(
+            {"error": "Send an object containing file_ids."},
+            status=400,
+        )
+
+    file_ids = download_details.get("file_ids")
+
+    if not isinstance(file_ids, list) or not file_ids:
+        return JsonResponse(
+            {"error": "Choose at least one file using a file_ids array."},
+            status=400,
+        )
+
+    if any(
+        isinstance(file_id, bool) or not isinstance(file_id, int) or file_id <= 0
+        for file_id in file_ids
+    ):
+        return JsonResponse(
+            {"error": "Each file ID must be a positive whole number."},
+            status=400,
+        )
+
+    try:
+        archive_file = create_download_zip(
+            owner=request.user,
+            file_ids=file_ids,
+        )
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access storage."},
+            status=403,
+        )
+    except ValidationError as error:
+        field_errors = getattr(error, "error_dict", {})
+        status_code = 404 if "file_id" in field_errors else 400
+
+        return JsonResponse(
+            {"errors": error.messages},
+            status=status_code,
+        )
+    except (FileNotFoundError, IsADirectoryError):
+        return JsonResponse(
+            {"error": "A selected file's contents are unavailable on storage."},
+            status=404,
+        )
+    except OSError:
+        logger.exception("The selected files could not be prepared for download.")
+
+        return JsonResponse(
+            {"error": "The download could not be prepared. Please try again later."},
+            status=503,
+        )
+
+    return FileResponse(
+        archive_file,
+        as_attachment=True,
+        filename="arca-files.zip",
+        content_type="application/zip",
     )
