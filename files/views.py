@@ -2,7 +2,7 @@ import json
 import logging
 
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import FileResponse, JsonResponse
+from django.http import FileResponse, HttpResponse, JsonResponse
 from django.views.decorators.http import (
     require_GET,
     require_http_methods,
@@ -12,6 +12,7 @@ from django.views.decorators.http import (
 from .services import (
     create_download_zip,
     create_folder,
+    delete_file,
     get_file,
     get_file_path,
     get_folder,
@@ -20,6 +21,7 @@ from .services import (
     list_folders,
     move_file,
     rename_file,
+    restore_file,
     upload_file,
 )
 
@@ -210,6 +212,13 @@ def create_folder_response(request):
             {"errors": error.messages},
             status=400,
         )
+    except OSError:
+        logger.exception("Folder could not be created on primary storage.")
+
+        return JsonResponse(
+            {"error": "The folder could not be created on storage."},
+            status=503,
+        )
 
     return JsonResponse(
         {
@@ -318,6 +327,8 @@ def files_view(request):
     if request.method == "POST":
         return upload_file_response(request)
 
+    search_text = request.GET.get("search", "")
+    ordering = request.GET.get("ordering", "name")
     requested_folder = request.GET.get("folder_id")
     folder_id = None
 
@@ -334,16 +345,24 @@ def files_view(request):
             )
 
     try:
-        files = list_files(user, folder_id)
+        files = list_files(
+            user,
+            folder_id,
+            search=search_text,
+            ordering=ordering,
+        )
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access storage."},
             status=403,
         )
     except ValidationError as error:
+        field_errors = error.message_dict
+        status_code = 400 if "ordering" in field_errors else 404
+
         return JsonResponse(
-            {"errors": error.message_dict},
-            status=404,
+            {"errors": field_errors},
+            status=status_code,
         )
 
     file_items = []
@@ -363,7 +382,7 @@ def files_view(request):
     return JsonResponse({"files": file_items})
 
 
-@require_http_methods(["GET", "PATCH"])
+@require_http_methods(["GET", "PATCH", "DELETE"])
 def file_detail_view(request, file_id):
     user = request.user
 
@@ -375,6 +394,9 @@ def file_detail_view(request, file_id):
 
     if request.method == "PATCH":
         return update_file_response(request, file_id)
+
+    if request.method == "DELETE":
+        return delete_file_response(request, file_id)
 
     try:
         stored_file = get_file(user, file_id)
@@ -480,6 +502,101 @@ def update_file_response(request, file_id):
 
         return JsonResponse(
             {"error": "The file could not be updated on storage."},
+            status=503,
+        )
+
+    return JsonResponse(
+        {
+            "file": {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "size_bytes": stored_file.size_bytes,
+                "sha256": stored_file.sha256,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+            }
+        }
+    )
+
+
+def delete_file_response(request, file_id):
+    try:
+        delete_file(
+            owner=request.user,
+            file_id=file_id,
+        )
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access this file."},
+            status=403,
+        )
+    except ValidationError as error:
+        field_errors = getattr(error, "error_dict", {})
+        status_code = 404 if "file_id" in field_errors else 400
+
+        return JsonResponse(
+            {"errors": error.messages},
+            status=status_code,
+        )
+    except FileNotFoundError:
+        return JsonResponse(
+            {"error": "The file is unavailable on storage."},
+            status=404,
+        )
+    except OSError:
+        logger.exception("File could not be moved to deleted-file storage.")
+
+        return JsonResponse(
+            {"error": "The file could not be deleted from storage."},
+            status=503,
+        )
+
+    return HttpResponse(status=204)
+
+
+@require_POST
+def file_restore_view(request, file_id):
+    user = request.user
+
+    if not user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to recover this file."},
+            status=401,
+        )
+
+    try:
+        stored_file = restore_file(
+            owner=user,
+            file_id=file_id,
+        )
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access this file."},
+            status=403,
+        )
+    except ValidationError as error:
+        field_errors = getattr(error, "error_dict", {})
+        status_code = 404 if "file_id" in field_errors else 400
+
+        return JsonResponse(
+            {"errors": error.messages},
+            status=status_code,
+        )
+    except FileNotFoundError:
+        return JsonResponse(
+            {
+                "error": (
+                    "The retained file or original folder is unavailable on storage."
+                )
+            },
+            status=404,
+        )
+    except OSError:
+        logger.exception("File could not be recovered from deleted-file storage.")
+
+        return JsonResponse(
+            {"error": "The file could not be recovered from storage."},
             status=503,
         )
 

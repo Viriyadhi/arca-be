@@ -790,6 +790,13 @@ avoid adding unrequested functionality. The agreed Files baseline remains the
 scope authority; newly observed UI details do not automatically approve extra
 features or routes. This authorization covers design inspection, not Figma edits.
 
+Confirmed 2026-10-20: the user identified `Main Page` (`0:1`) in Arca NAS
+(`p9VjzB4P0mzoPm280nsFvP`) as the latest design reference. Use that page for
+current Files design reviews and implementation guidance; treat `Bertrand - WIP`
+as an older reference. The agreed Files feature/method/route baseline remains
+the scope authority; newly observed controls do not automatically approve extra
+features or routes.
+
 The agreed Files-page operations are:
 
 - `GET /api/files/?folder_id={id}`; `GET /api/folders/?parent_id={id}`;
@@ -807,6 +814,8 @@ The agreed Files-page operations are:
   `POST /api/files/download/` with a `file_ids` array for one selected-file ZIP.
 - `PATCH /api/files/{id}/` with `name` for rename or `folder_id` for move;
   `DELETE /api/files/{id}/` for selected-file deletion.
+- `POST /api/files/{id}/restore/` for deleted-file recovery; approved
+  2026-10-23 under the provisional recovery rule below.
 - `POST /api/folders/` for named folder creation.
 - `GET /api/files/{id}/versions/` for history and
   `GET /api/files/{id}/versions/{version_id}/download/` for historical download.
@@ -819,8 +828,37 @@ compression/decompression, redundancy and verification. `versions` owns history.
 The Files frontend can consume other apps' endpoints; app names are responsibility
 boundaries rather than frontend-page boundaries.
 
-Cancel Upload effects on already accepted files and the delete warning "restore
-this file only once" remain unresolved. Do not infer an undelete API or policy.
+Confirmed 2026-10-21: the user agreed to continue with recoverable file deletion
+after reviewing the latest design. Deleted files leave the normal active listing;
+preserve the file contents and metadata needed for recovery.
+
+Provisional development rule, clarified 2026-10-21: develop one successful
+recovery of a deleted file across that file's lifetime for now. Under this working
+rule, deleting that restored file again does not permit a second recovery. The
+user is unsure of this rule and will seek a teammate's confirmation; flag it in
+the full feature checklist. The user explicitly permits developing the working
+behavior before that confirmation. Keep approval status separate from whether
+the implementation is complete.
+
+- [ ] **Needs team confirmation:** one recovery per deleted file's lifetime;
+  development may proceed provisionally.
+
+Confirmed 2026-10-23: the user approved `POST /api/files/{id}/restore/`
+for deleted-file recovery through the existing recovery service. The signed-in
+owner is taken from the authenticated session; no JSON request body is required.
+Keep the existing CSRF protection. On success, return HTTP 200 with the file's
+basic metadata. Recovery uses the original folder and filename, which must be
+available; a naming conflict leaves retained contents unchanged. This is an
+approved route addition, not evidence that its view or frontend is implemented.
+The one-recovery-per-lifetime rule remains provisional pending team confirmation.
+
+This working rule concerns deleted-file recovery; it does not define historical-
+version rollback behavior. The recovery control's UI placement, physical handling
+after a subsequent deletion, and handling of retained history and redundant
+copies remain unresolved. Approval of this recovery route does not approve a
+trash screen or a purge/retention policy.
+
+Cancel Upload effects on already accepted files remain unresolved.
 Response schemas, replacement preconditions/failure handling,
 quota accounting, storage-bar scope, ZIP limits, compression algorithm/thresholds
 and version-chain direction/anchor remain open where not explicitly agreed.

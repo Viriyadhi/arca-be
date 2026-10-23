@@ -21,6 +21,7 @@ from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.db.models import Q, QuerySet
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 from .models import File, Folder
 
@@ -118,6 +119,29 @@ def get_file_path(
         raise ValidationError("The file path cannot be a symbolic link.")
 
     return file_path
+
+
+def get_deleted_file_path(
+    owner: AbstractBaseUser | AnonymousUser,
+    stored_file: File,
+) -> Path:
+    get_user_storage_root(owner)
+
+    if stored_file.owner_id != owner.pk:
+        raise PermissionDenied("File not found in your storage.")
+
+    if stored_file.pk is None:
+        raise ValidationError("The file must be saved before deletion.")
+
+    deleted_root = Path(settings.PRIMARY_STORAGE_PATH) / ".deleted"
+    user_deleted_root = deleted_root / f"user-{owner.pk}"
+    deleted_file_path = user_deleted_root / f"file-{stored_file.pk}"
+
+    for path in (deleted_root, user_deleted_root, deleted_file_path):
+        if path.is_symlink():
+            raise ValidationError("Deleted-file storage cannot contain symbolic links.")
+
+    return deleted_file_path
 
 
 def get_folder(
@@ -328,6 +352,7 @@ def get_file(
         stored_file = File.objects.get(
             pk=file_id,
             owner_id=owner.pk,
+            deleted_at__isnull=True,
         )
     except ObjectDoesNotExist:
         raise ValidationError({"file_id": "File not found in your storage."}) from None
@@ -339,27 +364,41 @@ def list_files(
     owner: AbstractBaseUser | AnonymousUser,
     folder_id: int | None = None,
     search: str = "",
+    ordering: str = "name",
 ) -> QuerySet:
     get_user_storage_root(owner)
 
-    user_files = File.objects.filter(owner_id=owner.pk)
+    sort_fields = {
+        "name": "name",
+        "-name": "-name",
+        "modified_at": "updated_at",
+        "-modified_at": "-updated_at",
+    }
+
+    if ordering not in sort_fields:
+        raise ValidationError(
+            {"ordering": ("Choose name, -name, modified_at or -modified_at.")}
+        )
+
+    user_files = File.objects.filter(
+        owner_id=owner.pk,
+        deleted_at__isnull=True,
+    )
     search_text = search.strip().lower()
 
     if search_text:
-        matching_files = user_files.alias(
+        user_files = user_files.alias(
             search_name=Lower("name"),
-        )
-
-        return matching_files.filter(
+        ).filter(
             search_name__contains=search_text,
-        ).order_by("name")
+        )
+    else:
+        if folder_id is not None:
+            get_folder(owner, folder_id)
 
-    if folder_id is not None:
-        get_folder(owner, folder_id)
+        user_files = user_files.filter(folder_id=folder_id)
 
-    return user_files.filter(
-        folder_id=folder_id,
-    ).order_by("name")
+    return user_files.order_by(sort_fields[ordering], "pk")
 
 
 def _stage_uploaded_file(
@@ -476,6 +515,7 @@ def _cleanup_failed_upload(
                 owner_id=owner.pk,
                 folder_id=stored_file.folder_id,
                 name=stored_file.name,
+                deleted_at__isnull=True,
             )
         ).exists()
 
@@ -625,6 +665,7 @@ def _cleanup_file_rename(
                 owner_id=owner.pk,
                 folder_id=folder_id,
                 name=name,
+                deleted_at__isnull=True,
             ).exists()
 
             folder_exists = Folder.objects.filter(
@@ -684,6 +725,7 @@ def rename_file(
                 stored_file = File.objects.select_for_update().get(
                     pk=file_id,
                     owner_id=locked_owner.pk,
+                    deleted_at__isnull=True,
                 )
             except ObjectDoesNotExist:
                 raise ValidationError(
@@ -754,6 +796,7 @@ def _cleanup_file_move(
                 owner_id=owner.pk,
                 folder_id=folder_id,
                 name=file_name,
+                deleted_at__isnull=True,
             ).exists()
 
             folder_exists = Folder.objects.filter(
@@ -818,6 +861,7 @@ def move_file(
                 stored_file = File.objects.select_for_update().get(
                     pk=file_id,
                     owner_id=locked_owner.pk,
+                    deleted_at__isnull=True,
                 )
             except ObjectDoesNotExist:
                 raise ValidationError(
@@ -890,6 +934,221 @@ def move_file(
             except Exception:
                 logger.exception(
                     "File move cleanup could not complete; review storage state."
+                )
+
+
+def _cleanup_file_deletion(
+    owner: AbstractBaseUser,
+    file_id: int,
+    original_path: Path,
+    deleted_path: Path,
+    source_stat: os.stat_result,
+) -> None:
+    with cast(
+        AbstractContextManager[None],
+        transaction.atomic(durable=True),
+    ):
+        get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+
+        current_file = File.objects.filter(
+            pk=file_id,
+            owner_id=owner.pk,
+        ).first()
+
+        if current_file is None:
+            return
+
+        if current_file.deleted_at is None:
+            path_to_keep = get_file_path(owner, current_file)
+            path_to_remove = deleted_path
+        else:
+            path_to_keep = deleted_path
+            path_to_remove = original_path
+
+        original_identity = (source_stat.st_dev, source_stat.st_ino)
+
+        for path in (path_to_keep, path_to_remove):
+            try:
+                file_info = path.lstat()
+            except FileNotFoundError:
+                return
+
+            if (file_info.st_dev, file_info.st_ino) != original_identity:
+                return
+
+        path_to_remove.unlink()
+
+
+def delete_file(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+) -> File:
+    get_user_storage_root(owner)
+
+    locked_owner: AbstractBaseUser | None = None
+    original_path: Path | None = None
+    deleted_path: Path | None = None
+    source_stat: os.stat_result | None = None
+    retained_link_created = False
+
+    try:
+        with cast(
+            AbstractContextManager[None],
+            transaction.atomic(durable=True),
+        ):
+            try:
+                locked_owner = cast(
+                    AbstractBaseUser,
+                    get_user_model()
+                    ._default_manager.select_for_update()
+                    .get(pk=owner.pk),
+                )
+            except ObjectDoesNotExist:
+                raise PermissionDenied("The account is unavailable.") from None
+
+            get_user_storage_root(locked_owner)
+
+            try:
+                stored_file = File.objects.select_for_update().get(
+                    pk=file_id,
+                    owner_id=locked_owner.pk,
+                    deleted_at__isnull=True,
+                )
+            except ObjectDoesNotExist:
+                raise ValidationError(
+                    {"file_id": "File not found in your storage."}
+                ) from None
+
+            original_path = get_file_path(locked_owner, stored_file)
+            source_stat = original_path.stat()
+
+            deleted_path = get_deleted_file_path(locked_owner, stored_file)
+            deleted_path.parent.mkdir(parents=True, exist_ok=True)
+
+            os.link(original_path, deleted_path)
+            retained_link_created = True
+
+            stored_file.deleted_at = timezone.now()
+            stored_file.save(update_fields=["deleted_at", "updated_at"])
+
+            return stored_file
+    finally:
+        if (
+            retained_link_created
+            and locked_owner is not None
+            and original_path is not None
+            and deleted_path is not None
+            and source_stat is not None
+        ):
+            try:
+                _cleanup_file_deletion(
+                    locked_owner,
+                    file_id,
+                    original_path,
+                    deleted_path,
+                    source_stat,
+                )
+            except Exception:
+                logger.exception(
+                    "File deletion cleanup could not complete; review storage state."
+                )
+
+
+def restore_file(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+) -> File:
+    get_user_storage_root(owner)
+
+    locked_owner: AbstractBaseUser | None = None
+    original_path: Path | None = None
+    deleted_path: Path | None = None
+    source_stat: os.stat_result | None = None
+    restored_link_created = False
+
+    try:
+        with cast(
+            AbstractContextManager[None],
+            transaction.atomic(durable=True),
+        ):
+            try:
+                locked_owner = cast(
+                    AbstractBaseUser,
+                    get_user_model()
+                    ._default_manager.select_for_update()
+                    .get(pk=owner.pk),
+                )
+            except ObjectDoesNotExist:
+                raise PermissionDenied("The account is unavailable.") from None
+
+            get_user_storage_root(locked_owner)
+
+            try:
+                stored_file = File.objects.select_for_update().get(
+                    pk=file_id,
+                    owner_id=locked_owner.pk,
+                    deleted_at__isnull=False,
+                )
+            except ObjectDoesNotExist:
+                raise ValidationError(
+                    {"file_id": "Deleted file not found in your storage."}
+                ) from None
+
+            if stored_file.has_been_restored:
+                raise ValidationError(
+                    {"recovery": "This file has already been recovered once."}
+                )
+
+            original_path = get_file_path(locked_owner, stored_file)
+            deleted_path = get_deleted_file_path(locked_owner, stored_file)
+
+            if not original_path.parent.is_dir():
+                raise FileNotFoundError(
+                    "The original folder is unavailable on storage."
+                )
+
+            source_stat = deleted_path.stat()
+
+            stored_file.deleted_at = None
+            stored_file.has_been_restored = True
+            stored_file.full_clean()
+
+            try:
+                os.link(deleted_path, original_path)
+            except FileExistsError:
+                raise ValidationError(
+                    {"name": "A file or folder already uses the original name."}
+                ) from None
+
+            restored_link_created = True
+            stored_file.save(
+                update_fields=[
+                    "deleted_at",
+                    "has_been_restored",
+                    "updated_at",
+                ]
+            )
+
+            return stored_file
+    finally:
+        if (
+            restored_link_created
+            and locked_owner is not None
+            and original_path is not None
+            and deleted_path is not None
+            and source_stat is not None
+        ):
+            try:
+                _cleanup_file_deletion(
+                    locked_owner,
+                    file_id,
+                    original_path,
+                    deleted_path,
+                    source_stat,
+                )
+            except Exception:
+                logger.exception(
+                    "File recovery cleanup could not complete; review storage state."
                 )
 
 

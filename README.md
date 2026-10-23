@@ -360,6 +360,7 @@ below. This approval does not authorize application-code changes.
 | Rename | Change the filename | `PATCH` | `/api/files/{id}/` with `name` |
 | Move | Change the destination folder | `PATCH` | `/api/files/{id}/` with `folder_id` |
 | Delete | Delete the selected file | `DELETE` | `/api/files/{id}/` |
+| Deleted-file recovery | Recover a deleted file; approved 2026-10-23 | `POST` | `/api/files/{id}/restore/` |
 | Folder creation | Create a named folder | `POST` | `/api/folders/` |
 | Version history | List current and historical versions | `GET` | `/api/files/{id}/versions/` |
 | Version history | Download a selected historical version | `GET` | `/api/files/{id}/versions/{version_id}/download/` |
@@ -371,12 +372,26 @@ verification remains unprotected. Selective compression belongs to `storage`;
 history belongs to `versions`. These are responsibilities within the existing
 six apps, not additional apps or manual compression endpoints.
 
-**Still unresolved:** Cancel Upload effects on already accepted files, and
-the delete warning "restore this file only once". Agreement on Delete does
-not approve an undelete flow or retention rule. Detailed response schemas,
-replacement preconditions, failure semantics and other decisions explicitly
-listed below remain open. The agreed table does not add unlisted folder
-mutation, historical-restoration or bulk move/delete APIs to the Files page.
+**Approved scope update — 2026-10-23:** `POST /api/files/{id}/restore/`
+recovers a deleted file belonging to the signed-in user through the recovery
+service. No JSON request body is required; existing authentication and CSRF
+protection apply. Return HTTP 200 with the file's basic metadata on success.
+Recovery requires the original folder and filename to be available; a naming
+conflict leaves retained contents unchanged. This records the approved contract,
+not evidence that its API view or frontend has been implemented.
+
+**Provisional rule:** develop one successful deleted-file recovery per file
+lifetime for now. The user will confirm this rule with a teammate; flag it in
+the full feature checklist independently of implementation progress.
+
+**Still unresolved:** Cancel Upload effects on already accepted files, final
+confirmation of the one-recovery limit, the recovery control's UI placement,
+handling after a subsequent deletion, and retained history/redundant-copy effects.
+Detailed response schemas beyond the recovery contract above, replacement
+preconditions, failure semantics and other decisions explicitly listed below
+remain open. The agreed table does not add unlisted folder mutation,
+historical-restoration or bulk move/delete APIs, a trash screen or a retention
+policy to the Files page.
 
 ##### Design review and supporting implementation proposals — reviewed 2026-10-12
 
@@ -458,10 +473,12 @@ confirmed by this Files review.
   it. The user approved `PUT /api/files/{id}/content/` on 2026-10-13;
   the detailed replacement contract remains open.
 - Every delete dialog contains “You can restore this file only once. Use it
-  wisely.” Preserve the intentional design copy. This is an unresolved
-  product rule: the reviewed sections contain no undelete flow, and the copy
-  does not approve intelligent Safe Delete, a retention policy or a restore
-  endpoint. Clarify the rule and retained-data/quota effects before implementation.
+  wisely.” Preserve the intentional design copy. Subsequent decisions approved
+  recoverable deletion on 2026-10-21 and `POST /api/files/{id}/restore/` on
+  2026-10-23. The one-recovery-per-lifetime rule is provisional pending team
+  confirmation; development may proceed. The control's UI placement, retained
+  history/redundant-copy handling and physical handling after a subsequent
+  deletion remain open; no trash screen or purge/retention policy is approved.
 - Define Cancel Upload effects for unsent, active and already accepted files.
   Closing the modal is separate from cancellation. The design does not promise
   resumable transfers or continuation after closing/reloading the browser tab.

@@ -131,6 +131,15 @@ class File(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    deleted_at = models.DateTimeField(
+        null=True,
+        blank=True,
+    )
+
+    has_been_restored = models.BooleanField(
+        default=False,  # pyright: ignore[reportArgumentType]
+    )
+
     class Meta:
         constraints: ClassVar[list[models.UniqueConstraint]] = [
             models.UniqueConstraint(
@@ -141,6 +150,14 @@ class File(models.Model):
                     output_field=models.BigIntegerField(),
                 ),
                 "name",
+                models.Case(
+                    models.When(
+                        deleted_at__isnull=True,
+                        then=models.Value(1),
+                    ),
+                    default=models.Value(None),
+                    output_field=models.IntegerField(),
+                ),
                 name="files_file_name_per_folder",
             ),
         ]
@@ -171,11 +188,15 @@ class File(models.Model):
             if containing_folder.owner_id != self.owner_id:
                 raise ValidationError({"folder": "Folder not found in your storage."})
 
+        if self.deleted_at is not None:
+            return
+
         name_taken = (
             File.objects.filter(
                 owner_id=self.owner_id,
                 folder_id=self.folder_id,
                 name=file_name,
+                deleted_at__isnull=True,
             )
             .exclude(pk=self.pk)
             .exists()
