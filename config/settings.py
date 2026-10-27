@@ -138,3 +138,14 @@ MAILERS = {
         "BACKEND": "django.core.mail.backends.console.EmailBackend",
     },
 }
+
+# Arca storage paths for local development
+PRIMARY_STORAGE_PATH = os.environ.get(
+    "PRIMARY_STORAGE_PATH",
+    str(BASE_DIR / "test-storage" / "primary"),
+)
+
+REDUNDANCY_STORAGE_PATH = os.environ.get(
+    "REDUNDANCY_STORAGE_PATH",
+    str(BASE_DIR / "test-storage" / "redundancy"),
+)
