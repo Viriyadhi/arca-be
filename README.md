@@ -193,62 +193,130 @@ After pulling updates, reinstall requirements if changed and apply any new migra
 
 [Django docs](https://docs.djangoproject.com/en/6.1/) · [Migrations guide](https://docs.djangoproject.com/en/6.1/topics/migrations/)
 
-## Authentication API
+## Dashboard API
 
-Arca uses Django session-based authentication to manage user access. Users must log in before accessing protected endpoints, such as the dashboard.
+The Arca Dashboard API provides an overview of storage availability, data protection status, compression statistics, and system resource usage. It is designed to help administrators monitor the NAS system through the web interface.
 
-### 1. Login
+### 1. Storage Overview
 
-**Endpoint:** `POST /api/login/`
+**Endpoint:** `GET /api/dashboard/`
 
-Authenticates a user using their username and password. If the credentials are valid, Django creates an authenticated session and returns a success message. The client must retain the session cookie for subsequent authenticated requests.
+Reports the configured primary and redundancy storage locations and their disk usage.
 
-**Request Body:**
+The response includes:
+- **Primary Storage:** Filesystem capacity, used space, free space, and usage percentage for the location where original files are stored.
+- **Redundancy Storage:** Filesystem capacity, used space, free space, and usage percentage for the location used to store redundant copies.
+- **Storage Availability:** Indicates whether each configured storage path is accessible.
+- **Configuration Status:** Indicates whether a storage path has been configured.
 
-```json
-{
-  "username": "testadmin",
-  "password": "your_password"
-}
-```
-
-**Successful Response — `200 OK`:**
+**Example Response:**
 
 ```json
 {
-  "message": "Login successful"
+  "storage": {
+    "primary": {
+      "configured": true,
+      "available": true,
+      "path": "test-storage/primary",
+      "total_bytes": 1000000000,
+      "used_bytes": 400000000,
+      "free_bytes": 600000000,
+      "used_percent": 40.0
+    },
+    "redundancy": {
+      "configured": true,
+      "available": true,
+      "path": "test-storage/redundancy",
+      "total_bytes": 1000000000,
+      "used_bytes": 400000000,
+      "free_bytes": 600000000,
+      "used_percent": 40.0
+    }
+  }
 }
 ```
 
-**Failed Response — `401 Unauthorized`:**
+*The numbers above are illustrative examples, not actual measurements.*
+
+### 2. Data Protection Status
+
+The dashboard is designed to report the level of data protection provided by verified redundant copies.
+
+Planned metrics include:
+- **Protection Percentage:** Percentage of original data with verified redundant copies.
+- **Protected Data:** Total original data bytes with verified redundant copies.
+- **Unprotected Data:** Total original data bytes without verified redundant copies.
+- **Implementation Status:** Indicates whether protection tracking is implemented.
+
+A file should only count as protected after its redundant representation has passed an integrity check. Protection statistics are currently not implemented and may return `null`.
+
+### 3. Compression Statistics
+
+The dashboard is designed to display the storage efficiency of redundant copies.
+
+Planned metrics include:
+- **Original Data Size:** Total size of original files.
+- **Redundancy Data Size:** Total physical size of redundant representations.
+- **Space Saved:** Storage space saved through compression.
+- **Compression Ratio:** A measure of the reduction in storage size.
+- **Implementation Status:** Indicates whether compression tracking is implemented.
+
+Compression statistics are currently not implemented and may return `null`.
+
+### 4. System Monitoring
+
+**Endpoint:** `GET /api/dashboard/system/`
+
+Provides basic information about the running backend process and system resource usage.
+
+The response includes:
+- **CPU Usage:** Current system CPU utilization percentage.
+- **RAM Usage:** Used and total system memory in bytes.
+- **RAM Utilization:** Percentage of system memory currently in use.
+- **Process Uptime:** Time elapsed since the dashboard monitoring module was initialized.
+
+**Example Response:**
 
 ```json
 {
-  "detail": "Invalid username or password"
+  "system": {
+    "cpu_percent": 12.5,
+    "ram_used_bytes": 4000000000,
+    "ram_total_bytes": 8000000000,
+    "ram_percent": 50.0,
+    "process_uptime_seconds": 3600
+  }
 }
 ```
 
-### 2. Logout
+*The numbers above are illustrative examples, not actual measurements.*
 
-**Endpoint:** `POST /api/logout/`
+### 5. Authentication and Access Control
 
-Logs out the currently authenticated user and invalidates their login session. This endpoint requires an authenticated session.
+Both dashboard endpoints require an authenticated user session.
 
-**Successful Response — `200 OK`:**
+- **Method:** `GET`
+- **Authentication:** Django session-based authentication
+- **Login:** `POST /api/login/`
+- **Logout:** `POST /api/logout/`
 
-```json
-{
-  "message": "Logout successful"
-}
-```
+Unauthenticated requests are rejected. Clients must retain and send the session cookie obtained during login.
 
-Unauthenticated requests are rejected because the endpoint requires authentication.
+### Current Implementation Status
 
-### Authentication Workflow
+| Feature | Status |
+|---|---|
+| Primary storage monitoring | Implemented for configured filesystem paths |
+| Redundancy storage monitoring | Implemented for configured filesystem paths |
+| CPU and RAM monitoring | Implemented |
+| Backend process uptime | Implemented |
+| Verified data protection statistics | Not implemented |
+| Compression and space-saving statistics | Not implemented |
+| Physical HDD health and temperature | Not implemented |
 
-1. Send a `POST` request to `/api/login/` with valid credentials.
-2. Store and send the session cookie with subsequent requests.
-3. Access protected endpoints, such as `/api/me/` and `/api/dashboard/`.
-4. Send a `POST` request to `/api/logout/` when finished.
+### Notes
 
-**Note:** Session-based authentication uses cookies. CSRF protection must be configured appropriately for browser-based requests, especially for state-changing operations such as logout.
+- Storage usage reports the filesystem containing each configured path, not the size of the directory itself.
+- If primary and redundancy paths reside on the same filesystem, their capacity figures may be identical.
+- Development uses test-storage directories. Production deployment requires configuring the actual storage mount points.
+- Protection and compression metrics must be based on real file metadata and verified redundant copies; unavailable statistics should not be treated as zero.
