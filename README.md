@@ -192,3 +192,63 @@ Follow the Git workflow in Section 2 before working.
 After pulling updates, reinstall requirements if changed and apply any new migrations.
 
 [Django docs](https://docs.djangoproject.com/en/6.1/) · [Migrations guide](https://docs.djangoproject.com/en/6.1/topics/migrations/)
+
+## Authentication API
+
+Arca uses Django session-based authentication to manage user access. Users must log in before accessing protected endpoints, such as the dashboard.
+
+### 1. Login
+
+**Endpoint:** `POST /api/login/`
+
+Authenticates a user using their username and password. If the credentials are valid, Django creates an authenticated session and returns a success message. The client must retain the session cookie for subsequent authenticated requests.
+
+**Request Body:**
+
+```json
+{
+  "username": "testadmin",
+  "password": "your_password"
+}
+```
+
+**Successful Response — `200 OK`:**
+
+```json
+{
+  "message": "Login successful"
+}
+```
+
+**Failed Response — `401 Unauthorized`:**
+
+```json
+{
+  "detail": "Invalid username or password"
+}
+```
+
+### 2. Logout
+
+**Endpoint:** `POST /api/logout/`
+
+Logs out the currently authenticated user and invalidates their login session. This endpoint requires an authenticated session.
+
+**Successful Response — `200 OK`:**
+
+```json
+{
+  "message": "Logout successful"
+}
+```
+
+Unauthenticated requests are rejected because the endpoint requires authentication.
+
+### Authentication Workflow
+
+1. Send a `POST` request to `/api/login/` with valid credentials.
+2. Store and send the session cookie with subsequent requests.
+3. Access protected endpoints, such as `/api/me/` and `/api/dashboard/`.
+4. Send a `POST` request to `/api/logout/` when finished.
+
+**Note:** Session-based authentication uses cookies. CSRF protection must be configured appropriately for browser-based requests, especially for state-changing operations such as logout.
