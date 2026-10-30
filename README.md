@@ -257,9 +257,24 @@ redundant copies, not compressed bytes consumed on secondary storage.
 
 Version history is linear. Generate xdelta3 binary deltas, losslessly compress
 those deltas for storage, decompress before application, and verify restored
-file bytes using SHA-256. The delta-chain direction, full-file reconstruction
-anchor, and post-delta compression algorithm remain undecided. Version history
-and current-file redundancy are separate responsibilities.
+file bytes using SHA-256. Agreed 2026-10-23: keep the latest complete file on
+primary storage and use reverse deltas to reconstruct older versions, such as
+`v3 -> v2 -> v1`. Zstandard was selected on 2026-10-26 as the initial
+compressor for both version deltas and selectively compressed redundant copies.
+This is agreed design, not implemented and verified versioning or compression. Version history and
+current-file redundancy are separate responsibilities.
+
+Confirmed 2026-10-26: start with Zstandard for both redundant-file
+compression and lossless compression of generated xdelta3 version deltas.
+Reusable compression/decompression functions belong to `storage`; `versions`
+calls them after delta generation and before delta application. Redundant-copy
+compression remains selective; selection method and savings thresholds are not
+settled by choosing Zstandard. Compression level remains adjustable and should
+be evaluated against storage savings and server resource use. A later algorithm
+change is an option for evaluation, not a selected replacement or an automatic
+migration; existing compressed data must remain readable. Limited secondary
+capacity does not guarantee that current redundant copies and all retained
+history fit. This is agreed design, not implemented and verified compression.
 
 ### Frozen Django app organisation — confirmed 2026-10-10
 
@@ -283,8 +298,8 @@ was created in this discussion.
 | `accounts` | Application users, login/logout, current-user information, and account administration for the fixed four-user deployment. |
 | `files` | File/folder metadata and ownership; browsing, search, filtering, upload/download, rename, move, and delete; keep primary files/directories and metadata consistent. |
 | `quotas` | Four equal fixed limits, usage and remaining allowance, and enforcement shared by storage-changing operations. Include current files, retained versions, and deleted-but-retained files; accounting basis remains undecided. |
-| `versions` | Linear version metadata, xdelta3 delta generation/application, lossless compression after delta generation, decompression before application, historical download/reconstruction/restoration, and SHA-256 validation of actual reconstructed file bytes. Reuse compression primitives; chain direction, reconstruction anchor, and restoration semantics remain undecided. |
-| `storage` | Configured primary/secondary paths and capacity checks, including processing space; selective-compression decision logic (inspect characteristics, estimate/test compressibility, compare sizes, and retain compressed or uncompressed copies according to configurable policy); reusable lossless compression/decompression functions; redundant-copy creation and metadata, protection/verification state, SHA-256 integrity checks, and current-file recovery. Selection method, compressor, and thresholds remain undecided. |
+| `versions` | Linear version metadata, xdelta3 delta generation/application, lossless compression after delta generation, decompression before application, historical download/reconstruction/restoration, and SHA-256 validation of actual reconstructed file bytes. Reuse compression primitives. Latest complete primary file plus reverse deltas agreed 2026-10-23; Zstandard initially selected 2026-10-26 for post-delta compression; historical restoration semantics remain undecided. |
+| `storage` | Configured primary/secondary paths and capacity checks, including processing space; selective-compression decision logic (inspect characteristics, estimate/test compressibility, compare sizes, and retain compressed or uncompressed copies according to configurable policy); reusable lossless compression/decompression functions; redundant-copy creation and metadata, protection/verification state, SHA-256 integrity checks, and current-file recovery. Zstandard initially selected 2026-10-26; selection method and thresholds remain undecided. |
 | `dashboard` | Whole-NAS storage/protection/compression statistics, integrity summaries, root greeting/status message, two main protection layouts, and authorized unprotected-file preview. Personal quota comes from `quotas` separately. The separate proposed CPU/RAM/uptime endpoint belongs here; field names, metrics collection, caching, and refresh intervals remain proposed. |
 
 Permissions are enforced wherever a file/folder/version is accessed, not only
@@ -305,8 +320,8 @@ execution scheduling and infrastructure dependencies remain to be decided.
 Ownership/authorization checks, path/name validation, quota enforcement,
 capacity checks, safe handling of failed operations, and metadata/filesystem
 consistency are obligations of the relevant operations across these apps.
-Upload replacement and deletion semantics, quota byte accounting, compression
-method/policy, delta-chain direction/anchor, authentication mechanism, exact
+Upload replacement and deletion semantics, quota byte accounting, selective
+compression policy/thresholds, authentication mechanism, exact
 API contracts, and public ingress/deployment remain unresolved; freezing the
 app list does not select them or add stretch features.
 
@@ -335,7 +350,7 @@ page and account dialogs remain outside that review's scope.
 | File details | `GET /api/files/{id}/` | Supply the detail panel: name/type, user-relative location, byte size, modification time, uploader, current version, checksum, redundant-copy information, compression information, and verification/protection state. |
 | File/folder changes | `POST`, `PATCH`, `DELETE`, and content `PUT` (Files baseline agreed) | Upload files or create folders; rename or move using metadata fields; replace identified file content through versioning; delete with semantics still to be agreed. Keep primary filesystem and metadata consistent and restrict destinations to authorized storage roots. |
 | Downloads | `GET /api/files/{id}/download/`, `POST /api/files/download/` (agreed) | Download an authorized current file, or selected files as one ZIP. Updated 2026-10-12 from the live Download selection dialog; exact bulk request/response and archive-generation contracts remain proposed. |
-| Version history | `GET /api/files/{id}/versions/`, `GET /api/files/{id}/versions/{version_id}/download/`, `POST /api/files/{id}/versions/{version_id}/restore/` (restore route remains proposed) | List history and obtain or restore a verified reconstructed version. Restore effects on current content/history and delta-chain direction remain undecided. |
+| Version history | `GET /api/files/{id}/versions/`, `GET /api/files/{id}/versions/{version_id}/download/`, `POST /api/files/{id}/versions/{version_id}/restore/` (restore route remains proposed) | List history and obtain or restore a verified reconstructed version. Restore effects on current content/history remain undecided. Latest complete file plus reverse deltas agreed 2026-10-23; this does not approve the historical restore route. |
 
 #### Files development reference — agreed 2026-10-13
 
@@ -492,9 +507,11 @@ confirmed by this Files review.
   values suggest that interpretation, but the label alone does not establish
   it; do not hard-code the sample capacity. Whole-drive figures belong to
   `dashboard`, while personal quota belongs to `quotas`.
-- Agree ZIP generation limits/failure handling, non-empty-folder deletion and
-  the version chain direction/anchor, compression algorithm and selective
-  compression thresholds. This review does not settle these decisions.
+- Agree ZIP generation limits/failure handling, non-empty-folder deletion,
+  and selective compression thresholds. These remain open. Zstandard was
+  subsequently selected as the initial compressor on 2026-10-26.
+  The later 2026-10-23 decision selects the latest complete file and reverse
+  deltas for historical reconstruction; it does not settle these other choices.
 
 All file, folder, version and ZIP reads/writes enforce ownership and permissions.
 Validate names and destinations within configured user roots; keep actual

@@ -429,8 +429,8 @@ Confirmed 2026-10-07: the web file/folder tree must match real directories and
 filenames on primary storage, within each user's configured storage root.
 Database metadata tracks ownership and hierarchy; it is not a virtual-only
 folder tree. Rename operations must keep metadata and the primary filesystem
-consistent. This decision does not settle secondary-copy/delta layout or the
-unresolved version-chain direction.
+consistent. This decision does not settle secondary-copy/delta paths. The
+later 2026-10-23 decision in Section 27 settles chain direction and anchor.
 
 Confirmed 2026-10-14: folder names are case-sensitive. `Documents` and
 `documents` may coexist under the same parent. Validation and database
@@ -465,7 +465,7 @@ orchestration and reuses compression primitives. The separate system metrics
 endpoint belongs to `dashboard`; folders belong to `files`. Ownership and
 permissions apply across operations. No additional custom app without a scope
 revision. This freezes app responsibilities, not unresolved algorithms,
-thresholds, quota accounting, chain direction/anchor, APIs, or deployment;
+thresholds, quota accounting, APIs, or deployment;
 it does not authorize implementation or introduce stretch features.
 
 Clarified 2026-10-09: current dashboard work is design review only. The user
@@ -695,7 +695,17 @@ Use xdelta3, not a custom binary-diff algorithm:
 
 Do not store a complete new/old file for every historical revision instead of
 deltas. Temporary processing/reconstruction files are not retained versions.
-The post-delta compression algorithm has not yet been selected.
+Confirmed 2026-10-26: start with Zstandard for both redundant-file
+compression and lossless compression of generated xdelta3 version deltas.
+Reusable compression/decompression functions belong to `storage`; `versions`
+calls them after delta generation and before delta application. Redundant-copy
+compression remains selective; selection method and savings thresholds are not
+settled by choosing Zstandard. Compression level remains adjustable and should
+be evaluated against storage savings and server resource use. A later algorithm
+change is an option for evaluation, not a selected replacement or an automatic
+migration; existing compressed data must remain readable. Limited secondary
+capacity does not guarantee that current redundant copies and all retained
+history fit. This is agreed design, not implemented and verified compression.
 
 Track version number, parent/previous version, delta location, raw delta size,
 compressed delta size, actual-version SHA-256 checksum, and creation timestamp.
@@ -710,11 +720,14 @@ change, which files will be created, how xdelta3 is wrapped, and how compression
 and decompression are handled. The user currently wants to implement code
 themselves with step-by-step guidance; do not generate code in the checkout.
 
-Forward-delta versus reverse-delta storage and the full-file reconstruction
-anchor are undecided. The primitive must support explicit base -> target
-reconstruction independently. If full-chain wiring requires choosing a direction,
-STOP and ask the user. The chronological previous version must not silently be
-assumed to be the delta's reconstruction base.
+Confirmed 2026-10-23: retain the latest complete file on primary storage as
+the reconstruction anchor and use reverse deltas to rebuild older versions,
+for example `v3 -> v2 -> v1`. Each delta uses the newer version as its base and
+the older version as its target. Keep primitive base/target arguments explicit;
+the chronological previous version and reconstruction base are different
+relationships. Persistent model relationships and delta paths remain undecided. This records agreed design, not implemented or verified
+versioning. Refer to the official xdelta3 command-line documentation and check
+options against the installed executable before using them.
 
 Do NOT add Git-like branches/merges/commits, snapshots, deduplication, chunking,
 retention policies, or additional versioning features. These exclusions apply to
@@ -860,8 +873,8 @@ trash screen or a purge/retention policy.
 
 Cancel Upload effects on already accepted files remain unresolved.
 Response schemas, replacement preconditions/failure handling,
-quota accounting, storage-bar scope, ZIP limits, compression algorithm/thresholds
-and version-chain direction/anchor remain open where not explicitly agreed.
+quota accounting, storage-bar scope, ZIP limits, and selective-compression
+thresholds remain open where not explicitly agreed.
 Supporting account/quota/dashboard routes and detailed implementation examples
 retain their existing proposal status. Extra Files-page actions or route changes
 require a user scope revision. The six-app list stays unchanged; earlier broader
