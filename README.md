@@ -276,6 +276,27 @@ migration; existing compressed data must remain readable. Limited secondary
 capacity does not guarantee that current redundant copies and all retained
 history fit. This is agreed design, not implemented and verified compression.
 
+### Agreed version-delta layout — 2026-10-30
+
+Confirmed 2026-10-30: compressed reverse deltas use a configurable
+`VERSION_STORAGE_PATH` on secondary storage, with this layout:
+`user-{owner_id}/file-{file_id}/v{version_number}.delta.zst`.
+The version number names the older target: `v1.delta.zst` reconstructs v1
+from v2. The latest complete file stays on primary storage. Record `delta_path`
+relative to `VERSION_STORAGE_PATH`; use stable user/file IDs so renaming or
+moving a file does not relocate its history. The actual disk path and server
+configuration remain operator choices. This is an agreed layout, not evidence
+that storage configuration or replacement/history integration is implemented
+and verified. It does not establish a retention or purge policy.
+
+```text
+VERSION_STORAGE_PATH/
+└── user-7/
+    └── file-42/
+        ├── v1.delta.zst
+        └── v2.delta.zst
+```
+
 ### Frozen Django app organisation — confirmed 2026-10-10
 
 The current FYP scope uses exactly six custom Django apps: `accounts`,

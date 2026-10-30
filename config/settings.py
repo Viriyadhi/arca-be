@@ -27,6 +27,16 @@ PRIMARY_STORAGE_PATH = (
     .resolve()
 )
 
+VERSION_STORAGE_PATH = (
+    Path(
+        os.environ.get(
+            "VERSION_STORAGE_PATH",
+            str(BASE_DIR.parent / "test-storage" / "secondary" / "versions"),
+        )
+    )
+    .expanduser()
+    .resolve()
+)
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/

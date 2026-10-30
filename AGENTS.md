@@ -725,9 +725,21 @@ the reconstruction anchor and use reverse deltas to rebuild older versions,
 for example `v3 -> v2 -> v1`. Each delta uses the newer version as its base and
 the older version as its target. Keep primitive base/target arguments explicit;
 the chronological previous version and reconstruction base are different
-relationships. Persistent model relationships and delta paths remain undecided. This records agreed design, not implemented or verified
-versioning. Refer to the official xdelta3 command-line documentation and check
+relationships. This decision left persistent model relationships and delta
+paths open; the 2026-10-30 decision below settles the delta layout. This records
+agreed design, not implemented or verified versioning. Refer to the official xdelta3 command-line documentation and check
 options against the installed executable before using them.
+
+Confirmed 2026-10-30: compressed reverse deltas use a configurable
+`VERSION_STORAGE_PATH` on secondary storage, with this layout:
+`user-{owner_id}/file-{file_id}/v{version_number}.delta.zst`.
+The version number names the older target: `v1.delta.zst` reconstructs v1
+from v2. The latest complete file stays on primary storage. Record `delta_path`
+relative to `VERSION_STORAGE_PATH`; use stable user/file IDs so renaming or
+moving a file does not relocate its history. The actual disk path and server
+configuration remain operator choices. This is an agreed layout, not evidence
+that storage configuration or replacement/history integration is implemented
+and verified. It does not establish a retention or purge policy.
 
 Do NOT add Git-like branches/merges/commits, snapshots, deduplication, chunking,
 retention policies, or additional versioning features. These exclusions apply to

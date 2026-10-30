@@ -10,6 +10,9 @@ class FileVersion(models.Model):
     if TYPE_CHECKING:
         file_id: int | None
         previous_version_id: int | None
+
+    objects = models.Manager()
+
     file = models.ForeignKey(
         "files.File",
         on_delete=models.PROTECT,
