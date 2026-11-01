@@ -1,9 +1,11 @@
+import hashlib
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from typing import cast
+from tempfile import TemporaryDirectory, TemporaryFile
+from typing import BinaryIO, cast
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import QuerySet
 
 from files.models import File
 from storage.compression import compress_file, decompress_file
@@ -38,6 +40,12 @@ def get_current_version(stored_file: File) -> FileVersion:
         )
 
     return current_version
+
+
+def list_file_versions(stored_file: File) -> QuerySet:
+    return FileVersion.objects.filter(
+        file_id=stored_file.pk,
+    ).order_by("-version_number")
 
 
 def get_version_delta_paths(
@@ -195,3 +203,85 @@ def record_replacement_version(
 
     next_version.save()
     return next_version
+
+
+def prepare_version_download(
+    stored_file: File,
+    version_id: int,
+    latest_path: Path,
+    *,
+    versions: list[FileVersion],
+    working_directory: Path,
+    download_directory: Path,
+) -> BinaryIO:
+    """Rebuild using version metadata and stable latest bytes captured together."""
+    versions_by_id = {version.pk: version for version in versions}
+    target_version = versions_by_id.get(version_id)
+
+    if target_version is None:
+        raise ValidationError({"version_id": "Version not found for this file."})
+
+    if any(version.file_id != stored_file.pk for version in versions):
+        raise ValueError("The version history belongs to a different file.")
+
+    current_version = versions[0]
+    source_path = latest_path
+    # FileResponse closes this handle after streaming; keep it open on return.
+    download_file = TemporaryFile(mode="w+b", dir=download_directory)  # noqa: SIM115
+
+    try:
+        while current_version.pk != target_version.pk:
+            older_version = versions_by_id.get(current_version.previous_version_id)
+            if older_version is None or (
+                cast(int, older_version.version_number)
+                != cast(int, current_version.version_number) - 1
+            ):
+                raise ValueError("The version history is incomplete.")
+
+            relative_path, delta_path = get_version_delta_paths(
+                stored_file,
+                cast(int, older_version.version_number),
+            )
+            delta_size = cast(int | None, older_version.delta_size)
+
+            if (
+                older_version.delta_path != relative_path
+                or older_version.compression_algorithm != "zstd"
+                or delta_size is None
+            ):
+                raise ValueError("The saved version delta information is invalid.")
+
+            rebuilt_path = working_directory / f"rebuilt-{older_version.pk}"
+            rebuild_version(
+                source_path,
+                delta_path,
+                rebuilt_path,
+                working_directory=working_directory,
+                delta_size=delta_size,
+                expected_sha256=cast(str, older_version.sha256),
+            )
+
+            if source_path != latest_path:
+                source_path.unlink()
+
+            source_path = rebuilt_path
+            current_version = older_version
+
+        checksum = hashlib.sha256()
+        with source_path.open("rb") as source_file:
+            while chunk := source_file.read(1024 * 1024):
+                download_file.write(chunk)
+                checksum.update(chunk)
+
+        if (
+            checksum.hexdigest() != target_version.sha256
+            or download_file.tell() != target_version.size_bytes
+        ):
+            raise ValueError("The download does not match the saved version.")
+
+        download_file.seek(0)
+        return download_file
+
+    except Exception:
+        download_file.close()
+        raise

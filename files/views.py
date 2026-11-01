@@ -1,19 +1,32 @@
 import json
 import logging
+import subprocess
+from typing import cast
 
-from django.core.exceptions import PermissionDenied, ValidationError
+import zstandard
+from django.contrib.auth.base_user import AbstractBaseUser
+from django.core.exceptions import (
+    PermissionDenied,
+    SuspiciousOperation,
+    ValidationError,
+)
+from django.db import DatabaseError
 from django.http import FileResponse, HttpResponse, JsonResponse
+from django.http.multipartparser import MultiPartParser, MultiPartParserError
 from django.views.decorators.http import (
     require_GET,
     require_http_methods,
     require_POST,
 )
 
+from storage.services import get_file_protection, protect_file
+
 from .services import (
     create_download_zip,
     create_folder,
     delete_file,
     get_file,
+    get_file_details,
     get_file_path,
     get_folder,
     get_folder_breadcrumbs,
@@ -21,6 +34,7 @@ from .services import (
     list_folders,
     move_file,
     rename_file,
+    replace_file,
     restore_file,
     upload_file,
 )
@@ -232,6 +246,16 @@ def create_folder_response(request):
     )
 
 
+def _protect_saved_file(owner, file_id) -> str | None:
+    try:
+        protect_file(owner, file_id)
+    except Exception:
+        logger.exception("Could not confirm the redundant copy for file %s.", file_id)
+        return "The file was saved, but its redundant copy could not be confirmed."
+
+    return None
+
+
 def upload_file_response(request):
     uploaded_files = request.FILES.getlist("file")
 
@@ -298,6 +322,8 @@ def upload_file_response(request):
             status=503,
         )
 
+    protection_warning = _protect_saved_file(request.user, stored_file.pk)
+
     return JsonResponse(
         {
             "file": {
@@ -308,9 +334,110 @@ def upload_file_response(request):
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,
                 "updated_at": stored_file.updated_at,
-            }
+            },
+            "warning": protection_warning,
         },
         status=201,
+    )
+
+
+@require_http_methods(["PUT"])
+def file_content_view(request, file_id):
+    user = request.user
+
+    if not user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to replace this file."},
+            status=401,
+        )
+
+    if request.content_type != "multipart/form-data":
+        return JsonResponse(
+            {"error": "Send the replacement as multipart/form-data with a file field."},
+            status=415,
+        )
+
+    parsed_files = None
+
+    try:
+        get_file(user, file_id)
+
+        parser = MultiPartParser(
+            request.META,
+            request,
+            request.upload_handlers,
+            request.encoding,
+        )
+        _, parsed_files = parser.parse()
+        replacements = parsed_files.getlist("file") or []
+
+        if set(parsed_files) != {"file"} or len(replacements) != 1:
+            return JsonResponse(
+                {"error": "Choose exactly one replacement file in the file field."},
+                status=400,
+            )
+
+        stored_file = replace_file(
+            owner=user,
+            file_id=file_id,
+            uploaded_file=replacements[0],
+        )
+
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access this file."},
+            status=403,
+        )
+    except (MultiPartParserError, SuspiciousOperation):
+        return JsonResponse(
+            {"error": "The replacement upload could not be read."},
+            status=400,
+        )
+    except ValidationError as error:
+        field_errors = getattr(error, "error_dict", {})
+        status_code = 404 if "file_id" in field_errors else 400
+
+        return JsonResponse(
+            {"errors": error.messages},
+            status=status_code,
+        )
+    except (
+        DatabaseError,
+        OSError,
+        ValueError,
+        subprocess.CalledProcessError,
+        zstandard.ZstdError,
+    ):
+        logger.exception("File replacement could not be confirmed.")
+
+        return JsonResponse(
+            {
+                "error": "The replacement could not be confirmed. Refresh before retrying."
+            },
+            status=503,
+        )
+    finally:
+        if parsed_files is not None:
+            for _, file_list in parsed_files.lists():
+                for uploaded_file in file_list:
+                    uploaded_file.close()
+
+    protection_warning = _protect_saved_file(request.user, stored_file.pk)
+
+    return JsonResponse(
+        {
+            "file": {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "size_bytes": stored_file.size_bytes,
+                "sha256": stored_file.sha256,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+            },
+            "warning": protection_warning,
+        },
+        status=200,
     )
 
 
@@ -399,7 +526,8 @@ def file_detail_view(request, file_id):
         return delete_file_response(request, file_id)
 
     try:
-        stored_file = get_file(user, file_id)
+        stored_file, current_version = get_file_details(user, file_id)
+        protection = get_file_protection(stored_file, current_version)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access storage."},
@@ -410,6 +538,14 @@ def file_detail_view(request, file_id):
             {"errors": error.message_dict},
             status=404,
         )
+    except (DatabaseError, ValueError):
+        logger.exception("File details could not be loaded.")
+        return JsonResponse(
+            {"error": "File details are temporarily unavailable."},
+            status=503,
+        )
+
+    uploader = cast(AbstractBaseUser, stored_file.owner)
 
     return JsonResponse(
         {
@@ -421,6 +557,16 @@ def file_detail_view(request, file_id):
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,
                 "updated_at": stored_file.updated_at,
+                "uploader": {
+                    "id": stored_file.owner_id,
+                    "username": uploader.get_username(),
+                },
+                "current_version": {
+                    "id": current_version.pk,
+                    "version_number": current_version.version_number,
+                    "created_at": current_version.created_at,
+                },
+                "protection": protection,
             }
         }
     )

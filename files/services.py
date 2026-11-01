@@ -367,6 +367,33 @@ def get_file(
     return stored_file
 
 
+def get_file_details(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+) -> tuple[File, FileVersion]:
+    get_user_storage_root(owner)
+
+    current_version = (
+        FileVersion.objects.select_related(
+            "file__owner",
+            "file__redundant_copy",
+        )
+        .filter(
+            file_id=file_id,
+            file__owner_id=owner.pk,
+            file__deleted_at__isnull=True,
+        )
+        .order_by("-version_number")
+        .first()
+    )
+
+    if current_version is None:
+        get_file(owner, file_id)
+        raise ValueError("Current version information is unavailable.")
+
+    return cast(File, current_version.file), current_version
+
+
 def list_files(
     owner: AbstractBaseUser | AnonymousUser,
     folder_id: int | None = None,
