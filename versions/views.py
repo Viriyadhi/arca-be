@@ -15,7 +15,6 @@ from django.views.decorators.http import require_GET
 
 from files.services import get_file, get_file_path, get_user_storage_root
 from storage.capacity import is_storage_full
-from storage.services import recover_missing_file
 
 from .service import list_file_versions, prepare_version_download
 
@@ -88,60 +87,42 @@ def file_version_download_view(request, file_id, version_id):
 
     try:
         with ExitStack() as cleanup:
-            for attempt in range(2):
+            with cast(AbstractContextManager[None], transaction.atomic()):
                 try:
-                    with cast(AbstractContextManager[None], transaction.atomic()):
-                        try:
-                            locked_owner = (
-                                get_user_model()
-                                ._default_manager.select_for_update()
-                                .get(pk=user.pk)
-                            )
-                        except ObjectDoesNotExist:
-                            raise PermissionDenied(
-                                "The account is unavailable."
-                            ) from None
-
-                        stored_file = get_file(locked_owner, file_id)
-                        versions = list(list_file_versions(stored_file))
-
-                        if not any(version.pk == version_id for version in versions):
-                            raise ValidationError(
-                                {"version_id": "Version not found for this file."}
-                            )
-
-                        user_root = get_user_storage_root(locked_owner)
-                        workspace = Path(
-                            cleanup.enter_context(
-                                TemporaryDirectory(
-                                    dir=user_root, prefix=".arca-history-"
-                                )
-                            )
-                        )
-                        latest_path = workspace / "latest"
-                        os.link(get_file_path(locked_owner, stored_file), latest_path)
-                except FileNotFoundError:
-                    if attempt == 1:
-                        raise
-                    try:
-                        recover_missing_file(user, file_id)
-                    except (FileExistsError, ValidationError):
-                        # Reload after a concurrent recovery, rename or replacement.
-                        pass
-                else:
-                    download_file = prepare_version_download(
-                        stored_file,
-                        version_id,
-                        latest_path,
-                        versions=versions,
-                        working_directory=workspace,
-                        download_directory=user_root,
+                    locked_owner = (
+                        get_user_model()
+                        ._default_manager.select_for_update()
+                        .get(pk=user.pk)
                     )
-                    download_name = cast(str, getattr(stored_file, "name", None))
-                    break
+                except ObjectDoesNotExist:
+                    raise PermissionDenied("The account is unavailable.") from None
 
-            if download_file is None:
-                raise OSError("The historical download could not be prepared.")
+                stored_file = get_file(locked_owner, file_id)
+                versions = list(list_file_versions(stored_file))
+
+                if not any(version.pk == version_id for version in versions):
+                    raise ValidationError(
+                        {"version_id": "Version not found for this file."}
+                    )
+
+                user_root = get_user_storage_root(locked_owner)
+                workspace = Path(
+                    cleanup.enter_context(
+                        TemporaryDirectory(dir=user_root, prefix=".arca-history-")
+                    )
+                )
+                latest_path = workspace / "latest"
+                os.link(get_file_path(locked_owner, stored_file), latest_path)
+
+            download_file = prepare_version_download(
+                stored_file,
+                version_id,
+                latest_path,
+                versions=versions,
+                working_directory=workspace,
+                download_directory=user_root,
+            )
+            download_name = cast(str, getattr(stored_file, "name", None))
 
         response = FileResponse(
             download_file,

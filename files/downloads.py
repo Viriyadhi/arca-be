@@ -15,7 +15,6 @@ from django.core.exceptions import ObjectDoesNotExist, PermissionDenied, Validat
 from django.db import transaction
 
 from storage.capacity import ensure_available_space
-from storage.services import recover_missing_file
 
 from .services import get_file, get_file_path, get_folder_path, get_user_storage_root
 
@@ -27,41 +26,29 @@ def open_file_for_download(
     """Open stable current bytes; release the owner lock before streaming them."""
     get_user_storage_root(owner)
 
-    for attempt in range(2):
-        contents: BinaryIO | None = None
-        try:
-            with cast(AbstractContextManager[None], transaction.atomic()):
-                try:
-                    locked_owner = cast(
-                        AbstractBaseUser,
-                        get_user_model()
-                        ._default_manager.select_for_update()
-                        .get(pk=owner.pk),
-                    )
-                except ObjectDoesNotExist:
-                    raise PermissionDenied("The account is unavailable.") from None
-
-                stored_file = get_file(locked_owner, file_id)
-                path = get_file_path(locked_owner, stored_file)
-                contents = path.open("rb")
-
-            opened = contents
-            contents = None
-            return path, opened
-        except FileNotFoundError:
-            if attempt == 1:
-                raise
-
+    contents: BinaryIO | None = None
+    try:
+        with cast(AbstractContextManager[None], transaction.atomic()):
             try:
-                recover_missing_file(owner, file_id)
-            except (FileExistsError, ValidationError):
-                # A concurrent recovery may have finished. Reload and open once.
-                pass
-        finally:
-            if contents is not None:
-                contents.close()
+                locked_owner = cast(
+                    AbstractBaseUser,
+                    get_user_model()
+                    ._default_manager.select_for_update()
+                    .get(pk=owner.pk),
+                )
+            except ObjectDoesNotExist:
+                raise PermissionDenied("The account is unavailable.") from None
 
-    raise OSError("The file could not be opened for download.")
+            stored_file = get_file(locked_owner, file_id)
+            path = get_file_path(locked_owner, stored_file)
+            contents = path.open("rb")
+
+        opened = contents
+        contents = None
+        return path, opened
+    finally:
+        if contents is not None:
+            contents.close()
 
 
 def create_download_zip(
