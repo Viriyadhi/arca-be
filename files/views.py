@@ -6,6 +6,7 @@ from typing import cast
 import zstandard
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.core.exceptions import (
+    ObjectDoesNotExist,
     PermissionDenied,
     SuspiciousOperation,
     ValidationError,
@@ -19,15 +20,15 @@ from django.views.decorators.http import (
     require_POST,
 )
 
+from storage.capacity import is_storage_full
 from storage.services import get_file_protection, protect_file
 
+from .downloads import create_download_zip, open_file_for_download
 from .services import (
-    create_download_zip,
     create_folder,
     delete_file,
     get_file,
     get_file_details,
-    get_file_path,
     get_folder,
     get_folder_breadcrumbs,
     list_files,
@@ -70,6 +71,10 @@ def folders_view(request):
             )
     try:
         folders = list_folders(user, parent_id)
+        folder_items = [
+            {"id": folder.pk, "name": folder.name, "parent_id": folder.parent_id}
+            for folder in folders
+        ]
     except PermissionDenied:
         return JsonResponse(
             {"error": "Forbidden Access"},
@@ -78,16 +83,10 @@ def folders_view(request):
 
     except ValidationError as error:
         return JsonResponse({"errors": error.message_dict}, status=404)
-
-    folder_items = []
-
-    for folder in folders:
-        folder_items.append(
-            {
-                "id": folder.pk,
-                "name": folder.name,
-                "parent_id": folder.parent_id,
-            }
+    except DatabaseError:
+        logger.exception("The folder list could not be loaded.")
+        return JsonResponse(
+            {"error": "The folder list is temporarily unavailable."}, status=503
         )
     return JsonResponse({"folders": folder_items})
 
@@ -116,6 +115,12 @@ def folder_detail_view(request, folder_id):
             status=404,
         )
 
+    except DatabaseError:
+        logger.exception("Folder details could not be loaded.")
+        return JsonResponse(
+            {"error": "Folder details are temporarily unavailable."}, status=503
+        )
+
     return JsonResponse(
         {
             "folder": {
@@ -138,39 +143,38 @@ def file_download_view(request, file_id):
             status=401,
         )
 
-    try:
-        stored_file = get_file(user, file_id)
-        file_path = get_file_path(user, stored_file)
-        file_contents = file_path.open("rb")
+    file_contents = None
 
-    except PermissionDenied:
+    try:
+        file_path, file_contents = open_file_for_download(user, file_id)
+        response = FileResponse(
+            file_contents,
+            as_attachment=True,
+            filename=file_path.name,
+        )
+        file_contents = None
+        return response
+
+    except (PermissionDenied, ObjectDoesNotExist):
         return JsonResponse(
             {"error": "Your account cannot access this file."},
             status=403,
         )
     except ValidationError as error:
+        fields = getattr(error, "error_dict", {})
+        status_code = 404 if "file_id" in fields else 503
+        return JsonResponse({"errors": error.messages}, status=status_code)
+    except (DatabaseError, OSError, ValueError, zstandard.ZstdError) as error:
+        logger.exception("File download or recovery could not complete.")
         return JsonResponse(
-            {"errors": error.messages},
-            status=404,
+            {
+                "error": "The file is unavailable and could not be prepared for download."
+            },
+            status=507 if is_storage_full(error) else 503,
         )
-    except (FileNotFoundError, IsADirectoryError):
-        return JsonResponse(
-            {"error": "The file's contents are unavailable on storage."},
-            status=404,
-        )
-    except OSError:
-        logger.exception("File could not be opened for download.")
-
-        return JsonResponse(
-            {"error": "The file could not be opened. Please try again later."},
-            status=503,
-        )
-
-    return FileResponse(
-        file_contents,
-        as_attachment=True,
-        filename=file_path.name,
-    )
+    finally:
+        if file_contents is not None:
+            file_contents.close()
 
 
 def create_folder_response(request):
@@ -226,12 +230,12 @@ def create_folder_response(request):
             {"errors": error.messages},
             status=400,
         )
-    except OSError:
+    except (DatabaseError, OSError) as error:
         logger.exception("Folder could not be created on primary storage.")
 
         return JsonResponse(
             {"error": "The folder could not be created on storage."},
-            status=503,
+            status=507 if is_storage_full(error) else 503,
         )
 
     return JsonResponse(
@@ -257,7 +261,16 @@ def _protect_saved_file(owner, file_id) -> str | None:
 
 
 def upload_file_response(request):
-    uploaded_files = request.FILES.getlist("file")
+    try:
+        uploaded_files = request.FILES.getlist("file")
+    except (MultiPartParserError, SuspiciousOperation):
+        return JsonResponse({"error": "The upload could not be read."}, status=400)
+    except OSError as error:
+        logger.exception("The incoming upload could not be prepared.")
+        return JsonResponse(
+            {"error": "The upload could not be prepared on storage."},
+            status=507 if is_storage_full(error) else 503,
+        )
 
     if len(uploaded_files) != 1:
         return JsonResponse(
@@ -314,12 +327,16 @@ def upload_file_response(request):
             {"errors": error.messages},
             status=400,
         )
-    except OSError:
+    except (DatabaseError, OSError) as error:
         logger.exception("Upload could not be saved to primary storage.")
 
         return JsonResponse(
-            {"error": "The file could not be saved to storage."},
-            status=503,
+            {
+                "error": "There is not enough free storage."
+                if is_storage_full(error)
+                else "The upload could not be confirmed. Refresh before retrying."
+            },
+            status=507 if is_storage_full(error) else 503,
         )
 
     protection_warning = _protect_saved_file(request.user, stored_file.pk)
@@ -407,14 +424,14 @@ def file_content_view(request, file_id):
         ValueError,
         subprocess.CalledProcessError,
         zstandard.ZstdError,
-    ):
+    ) as error:
         logger.exception("File replacement could not be confirmed.")
 
         return JsonResponse(
             {
                 "error": "The replacement could not be confirmed. Refresh before retrying."
             },
-            status=503,
+            status=507 if is_storage_full(error) else 503,
         )
     finally:
         if parsed_files is not None:
@@ -454,6 +471,13 @@ def files_view(request):
     if request.method == "POST":
         return upload_file_response(request)
 
+    protection_filter = request.GET.get("protection", "all")
+    if protection_filter not in {"all", "unprotected"}:
+        return JsonResponse(
+            {"error": "Choose all or unprotected for the protection filter."},
+            status=400,
+        )
+
     search_text = request.GET.get("search", "")
     ordering = request.GET.get("ordering", "name")
     requested_folder = request.GET.get("folder_id")
@@ -462,7 +486,6 @@ def files_view(request):
     if requested_folder is not None:
         try:
             folder_id = int(requested_folder)
-
             if folder_id <= 0:
                 raise ValueError
         except ValueError:
@@ -478,6 +501,30 @@ def files_view(request):
             search=search_text,
             ordering=ordering,
         )
+        file_items = []
+
+        for stored_file in files:
+            current_version_id = cast(
+                "int | None",
+                getattr(stored_file, "current_version_id", None),
+            )
+            protection = get_file_protection(stored_file, current_version_id)
+
+            if protection_filter == "unprotected" and protection["is_protected"]:
+                continue
+
+            file_items.append(
+                {
+                    "id": stored_file.pk,
+                    "name": stored_file.name,
+                    "folder_id": stored_file.folder_id,
+                    "size_bytes": stored_file.size_bytes,
+                    "created_at": stored_file.created_at,
+                    "updated_at": stored_file.updated_at,
+                    "protection": protection,
+                }
+            )
+
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access storage."},
@@ -486,24 +533,12 @@ def files_view(request):
     except ValidationError as error:
         field_errors = error.message_dict
         status_code = 400 if "ordering" in field_errors else 404
-
+        return JsonResponse({"errors": field_errors}, status=status_code)
+    except (DatabaseError, ValueError):
+        logger.exception("The file list could not be loaded.")
         return JsonResponse(
-            {"errors": field_errors},
-            status=status_code,
-        )
-
-    file_items = []
-
-    for stored_file in files:
-        file_items.append(
-            {
-                "id": stored_file.pk,
-                "name": stored_file.name,
-                "folder_id": stored_file.folder_id,
-                "size_bytes": stored_file.size_bytes,
-                "created_at": stored_file.created_at,
-                "updated_at": stored_file.updated_at,
-            }
+            {"error": "The file list is temporarily unavailable."},
+            status=503,
         )
 
     return JsonResponse({"files": file_items})
@@ -527,7 +562,7 @@ def file_detail_view(request, file_id):
 
     try:
         stored_file, current_version = get_file_details(user, file_id)
-        protection = get_file_protection(stored_file, current_version)
+        protection = get_file_protection(stored_file, current_version.pk)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access storage."},
@@ -545,7 +580,7 @@ def file_detail_view(request, file_id):
             status=503,
         )
 
-    uploader = cast(AbstractBaseUser, stored_file.owner)
+    uploader = cast(AbstractBaseUser, getattr(stored_file, "owner", None))
 
     return JsonResponse(
         {
@@ -643,12 +678,12 @@ def update_file_response(request, file_id):
             {"error": "The file or destination folder is unavailable on storage."},
             status=404,
         )
-    except OSError:
+    except (DatabaseError, OSError) as error:
         logger.exception("File could not be updated on primary storage.")
 
         return JsonResponse(
             {"error": "The file could not be updated on storage."},
-            status=503,
+            status=507 if is_storage_full(error) else 503,
         )
 
     return JsonResponse(
@@ -690,12 +725,12 @@ def delete_file_response(request, file_id):
             {"error": "The file is unavailable on storage."},
             status=404,
         )
-    except OSError:
+    except (DatabaseError, OSError) as error:
         logger.exception("File could not be moved to deleted-file storage.")
 
         return JsonResponse(
             {"error": "The file could not be deleted from storage."},
-            status=503,
+            status=507 if is_storage_full(error) else 503,
         )
 
     return HttpResponse(status=204)
@@ -738,12 +773,12 @@ def file_restore_view(request, file_id):
             },
             status=404,
         )
-    except OSError:
+    except (DatabaseError, OSError) as error:
         logger.exception("File could not be recovered from deleted-file storage.")
 
         return JsonResponse(
             {"error": "The file could not be recovered from storage."},
-            status=503,
+            status=507 if is_storage_full(error) else 503,
         )
 
     return JsonResponse(
@@ -818,17 +853,12 @@ def selected_files_download_view(request):
             {"errors": error.messages},
             status=status_code,
         )
-    except (FileNotFoundError, IsADirectoryError):
-        return JsonResponse(
-            {"error": "A selected file's contents are unavailable on storage."},
-            status=404,
-        )
-    except OSError:
+    except (DatabaseError, OSError, ValueError, zstandard.ZstdError) as error:
         logger.exception("The selected files could not be prepared for download.")
 
         return JsonResponse(
             {"error": "The download could not be prepared. Please try again later."},
-            status=503,
+            status=507 if is_storage_full(error) else 503,
         )
 
     return FileResponse(

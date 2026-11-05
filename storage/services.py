@@ -1,6 +1,8 @@
 import os
 from contextlib import AbstractContextManager
+from hashlib import file_digest
 from pathlib import Path, PurePosixPath
+from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 from typing import cast
 
@@ -17,6 +19,8 @@ from files.models import File
 from files.services import get_file_details, get_file_path, get_user_storage_root
 from versions.models import FileVersion
 
+from .capacity import ensure_available_space
+from .compression import decompress_file
 from .models import RedundantCopy
 from .redundancy import RedundantCopyResult, create_redundant_copy
 
@@ -60,7 +64,7 @@ def record_verified_copy(
     ):
         raise ValidationError("Use a relative location inside redundant storage.")
 
-    stored_file = cast("File", file_version.file)
+    stored_file = cast("File", getattr(file_version, "file", None))
 
     with cast(AbstractContextManager[None], transaction.atomic()):
         get_user_model()._default_manager.select_for_update().get(
@@ -162,7 +166,7 @@ def protect_file(
                     get_file_path(locked_owner, stored_file),
                     new_copy_path,
                     working_directory=workspace,
-                    expected_sha256=cast(str, checked_version.sha256),
+                    expected_sha256=cast(str, getattr(checked_version, "sha256", None)),
                     compression_level=compression_level,
                 )
 
@@ -200,7 +204,7 @@ def protect_file(
 
 def get_file_protection(
     stored_file: File,
-    current_version: FileVersion,
+    current_version_id: int | None,
 ) -> dict[str, object]:
     details: dict[str, object] = {
         "is_protected": False,
@@ -216,17 +220,21 @@ def get_file_protection(
         "RedundantCopy | None",
         getattr(stored_file, "redundant_copy", None),
     )
-    if copy_record is None or copy_record.version_id != current_version.pk:
+    if (
+        current_version_id is None
+        or copy_record is None
+        or copy_record.version_id != current_version_id
+    ):
         return details
 
-    status = cast(str, copy_record.verification_status)
+    status = cast(str, getattr(copy_record, "verification_status", None))
     details["verification_status"] = status
     if status != "verified":
         return details
 
     details["verification_status"] = "failed"
-    stored_size = cast("int | None", copy_record.stored_size)
-    algorithm = cast("str | None", copy_record.compression_algorithm)
+    stored_size = cast("int | None", getattr(copy_record, "stored_size", None))
+    algorithm = cast("str | None", getattr(copy_record, "compression_algorithm", None))
     if (
         stored_size is None
         or stored_size < 0
@@ -253,7 +261,7 @@ def get_file_protection(
         details["verification_status"] = "unavailable"
         return details
 
-    original_size = cast(int, current_version.size_bytes)
+    original_size = cast(int, getattr(stored_file, "size_bytes", None))
     if algorithm is None and stored_size != original_size:
         return details
     if algorithm == "zstd" and stored_size >= original_size:
@@ -273,3 +281,83 @@ def get_file_protection(
         }
     )
     return details
+
+
+def recover_missing_file(
+    owner: AbstractBaseUser | AnonymousUser,
+    file_id: int,
+) -> File:
+    get_user_storage_root(owner)
+    failure: Exception | None = None
+
+    with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
+        locked_owner = cast(
+            AbstractBaseUser,
+            get_user_model()._default_manager.select_for_update().get(pk=owner.pk),
+        )
+        stored_file, current_version = get_file_details(locked_owner, file_id)
+        primary_path = get_file_path(locked_owner, stored_file)
+
+        if primary_path.exists():
+            raise ValidationError("The file already exists on primary storage.")
+
+        protection = get_file_protection(stored_file, current_version.pk)
+        if not protection["is_protected"]:
+            raise ValidationError("No verified backup is available for this version.")
+
+        copy_record = cast(
+            RedundantCopy,
+            getattr(stored_file, "redundant_copy", None),
+        )
+        _, copy_path = get_redundant_copy_paths(stored_file)
+        expected_size = cast(int, getattr(current_version, "size_bytes", None))
+
+        try:
+            ensure_available_space(primary_path.parent, expected_size)
+            with TemporaryDirectory(
+                dir=primary_path.parent,
+                prefix=".arca-recover-",
+            ) as temporary_directory:
+                restored_path = Path(temporary_directory) / "restored"
+
+                if copy_record.compression_algorithm == "zstd":
+                    decompress_file(
+                        copy_path,
+                        restored_path,
+                        expected_size=expected_size,
+                    )
+                else:
+                    with (
+                        copy_path.open("rb") as backup_file,
+                        restored_path.open("xb") as restored_file,
+                    ):
+                        copyfileobj(backup_file, restored_file, length=1024 * 1024)
+
+                with restored_path.open("rb") as restored_file:
+                    checksum = file_digest(restored_file, "sha256").hexdigest()
+
+                if (
+                    restored_path.stat().st_size != expected_size
+                    or checksum != current_version.sha256
+                ):
+                    raise ValueError(
+                        "The recovered file does not match its saved size and checksum."
+                    )
+
+                restored_path.chmod(0o600)
+                os.link(restored_path, primary_path)
+
+        except (ValueError, zstandard.ZstdError) as error:
+            RedundantCopy.objects.filter(
+                pk=copy_record.pk,
+                version_id=current_version.pk,
+            ).update(
+                verification_status="failed",
+                verified_at=None,
+            )
+            failure = error
+
+    if failure is not None:
+        raise failure
+
+    return stored_file

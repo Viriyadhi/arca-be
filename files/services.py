@@ -3,10 +3,8 @@ import os
 from contextlib import AbstractContextManager
 from hashlib import sha256
 from pathlib import Path
-from shutil import copyfileobj
-from tempfile import NamedTemporaryFile, TemporaryFile, mkdtemp
-from typing import BinaryIO, cast
-from zipfile import ZIP_STORED, ZipFile
+from tempfile import NamedTemporaryFile, mkdtemp
+from typing import cast
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -19,10 +17,11 @@ from django.core.exceptions import (
 )
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
-from django.db.models import Q, QuerySet
+from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from storage.capacity import SpaceCheckedWriter, ensure_available_space
 from versions.models import FileVersion
 from versions.service import (
     create_initial_version,
@@ -61,7 +60,7 @@ def get_folder_path(
             raise ValidationError("Folder hierarchy is invalid.")
 
         visited.add(current.pk)
-        name = cast(str, current.name) or ""
+        name = cast(str, getattr(current, "name", None)) or ""
 
         if (
             not name.strip()
@@ -73,7 +72,7 @@ def get_folder_path(
         names.append(name)
 
         try:
-            current = cast("Folder | None", current.parent)
+            current = cast("Folder | None", getattr(current, "parent", None))
         except ObjectDoesNotExist:
             raise ValidationError("Folder hierarchy is invalid.") from None
 
@@ -100,7 +99,7 @@ def get_file_path(
     if stored_file.owner_id != owner.pk:
         raise PermissionDenied("File not found in your storage.")
 
-    file_name = cast(str, stored_file.name) or ""
+    file_name = cast(str, getattr(stored_file, "name", None)) or ""
 
     if (
         not file_name.strip()
@@ -112,7 +111,7 @@ def get_file_path(
     try:
         containing_folder = cast(
             "Folder | None",
-            stored_file.folder,
+            getattr(stored_file, "folder", None),
         )
     except ObjectDoesNotExist:
         raise ValidationError(
@@ -209,7 +208,7 @@ def get_folder_breadcrumbs(
         breadcrumbs.append(
             {
                 "id": current_folder.pk,
-                "name": cast(str, current_folder.name),
+                "name": cast(str, getattr(current_folder, "name", None)),
             }
         )
 
@@ -305,7 +304,7 @@ def create_folder(
                 parent=parent,
             )
             folder.full_clean()
-            folder_name = cast(str, folder.name)
+            folder_name = cast(str, getattr(folder, "name", None))
 
             if not root.parent.is_dir():
                 raise ValidationError("Primary storage directory is unavailable.")
@@ -391,7 +390,7 @@ def get_file_details(
         get_file(owner, file_id)
         raise ValueError("Current version information is unavailable.")
 
-    return cast(File, current_version.file), current_version
+    return cast(File, getattr(current_version, "file", None)), current_version
 
 
 def list_files(
@@ -414,9 +413,19 @@ def list_files(
             {"ordering": ("Choose name, -name, modified_at or -modified_at.")}
         )
 
-    user_files = File.objects.filter(
-        owner_id=owner.pk,
-        deleted_at__isnull=True,
+    latest_version = FileVersion.objects.filter(
+        file_id=OuterRef("pk"),
+    ).order_by("-version_number")
+
+    user_files = (
+        File.objects.filter(
+            owner_id=owner.pk,
+            deleted_at__isnull=True,
+        )
+        .select_related("redundant_copy")
+        .annotate(
+            current_version_id=Subquery(latest_version.values("pk")[:1]),
+        )
     )
     search_text = search.strip().lower()
 
@@ -446,6 +455,9 @@ def _stage_uploaded_file(
 
     user_root.mkdir(mode=0o700, exist_ok=True)
 
+    expected_size = cast(int, getattr(uploaded_file, "size", 0) or 0)
+    ensure_available_space(user_root, expected_size)
+
     checksum = sha256()
     size_bytes = 0
     temporary_path: Path | None = None
@@ -458,9 +470,10 @@ def _stage_uploaded_file(
             delete=False,
         ) as temporary_file:
             temporary_path = Path(temporary_file.name)
+            checked_output = SpaceCheckedWriter(temporary_file, user_root)
 
             for chunk in uploaded_file.chunks():
-                temporary_file.write(chunk)
+                checked_output.write(chunk)
                 checksum.update(chunk)
                 size_bytes += len(chunk)
 
@@ -504,6 +517,7 @@ def _choose_upload_name(
             owner_id=owner.pk,
             folder_id=folder.pk if folder is not None else None,
             name=candidate_name,
+            deleted_at__isnull=True,
         ).exists()
 
         folder_exists = Folder.objects.filter(
@@ -565,7 +579,7 @@ def _cleanup_failed_upload(
             )
 
         folder_path = get_folder_path(owner, containing_folder)
-        file_path = folder_path / cast(str, stored_file.name)
+        file_path = folder_path / cast(str, getattr(stored_file, "name", None))
         file_path.unlink(missing_ok=True)
 
 
@@ -934,7 +948,7 @@ def rename_file(
                     {"file_id": "File not found in your storage."}
                 ) from None
 
-            old_name = cast(str, stored_file.name)
+            old_name = cast(str, getattr(stored_file, "name", None))
             folder_id = stored_file.folder_id
 
             if new_name == old_name:
@@ -1083,7 +1097,7 @@ def move_file(
             if old_folder_id == folder_id:
                 return stored_file
 
-            file_name = cast(str, stored_file.name)
+            file_name = cast(str, getattr(stored_file, "name", None))
             old_path = get_file_path(locked_owner, stored_file)
 
             destination_path = get_folder_path(
@@ -1352,44 +1366,3 @@ def restore_file(
                 logger.exception(
                     "File recovery cleanup could not complete; review storage state."
                 )
-
-
-def create_download_zip(
-    owner: AbstractBaseUser | AnonymousUser,
-    file_ids: list[int],
-) -> BinaryIO:
-    user_root = get_folder_path(owner)
-
-    if not file_ids:
-        raise ValidationError({"file_ids": "Choose at least one file to download."})
-
-    selected_files = [get_file(owner, file_id) for file_id in dict.fromkeys(file_ids)]
-
-    archive_file = TemporaryFile(mode="w+b")  # noqa: SIM115
-
-    try:
-        with ZipFile(
-            archive_file,
-            mode="w",
-            compression=ZIP_STORED,
-        ) as archive:
-            for stored_file in selected_files:
-                file_path = get_file_path(owner, stored_file)
-                archive_name = file_path.relative_to(user_root).as_posix()
-
-                with (
-                    file_path.open("rb") as source,
-                    archive.open(
-                        archive_name,
-                        mode="w",
-                        force_zip64=True,
-                    ) as destination,
-                ):
-                    copyfileobj(source, destination)
-
-        archive_file.seek(0)
-        return archive_file
-
-    except Exception:
-        archive_file.close()
-        raise
