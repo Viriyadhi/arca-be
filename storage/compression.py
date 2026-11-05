@@ -1,6 +1,9 @@
 from pathlib import Path
+from typing import BinaryIO, cast
 
 import zstandard
+
+from .capacity import SpaceCheckedWriter, ensure_available_space
 
 
 def compress_file(
@@ -21,7 +24,14 @@ def compress_file(
             with output_file:
                 original_size, compressed_size = compressor.copy_stream(
                     source_file,
-                    output_file,
+                    # The native helper only calls write; its stub asks for full IO.
+                    cast(
+                        BinaryIO,
+                        cast(
+                            object,
+                            SpaceCheckedWriter(output_file, compressed_path.parent),
+                        ),
+                    ),
                 )
         except (OSError, zstandard.ZstdError):
             compressed_path.unlink(missing_ok=True)
@@ -38,6 +48,8 @@ def decompress_file(
 ) -> int:
     if expected_size < 0:
         raise ValueError("The expected file size cannot be negative.")
+
+    ensure_available_space(restored_path.parent, expected_size)
 
     decompressor = zstandard.ZstdDecompressor().decompressobj()
     restored_size = 0

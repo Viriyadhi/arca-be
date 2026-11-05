@@ -4,6 +4,7 @@ from pathlib import Path
 from shutil import copyfileobj
 from tempfile import TemporaryDirectory
 
+from .capacity import ensure_available_space
 from .compression import compress_file, decompress_file
 
 
@@ -42,6 +43,7 @@ def create_redundant_copy(
                 compression_algorithm = "zstd"
                 chosen_path = compressed_path
 
+            ensure_available_space(copy_path.parent, chosen_path.stat().st_size)
             with (
                 chosen_path.open("rb") as chosen_file,
                 copy_path.open("xb") as output_file,

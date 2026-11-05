@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 
 from files.models import File
+from storage.capacity import ensure_available_space
 from storage.compression import compress_file, decompress_file
 
 from .delta import apply_delta, create_delta
@@ -101,6 +102,7 @@ def rebuild_version(
     working_directory: Path,
     delta_size: int,
     expected_sha256: str,
+    expected_size: int | None = None,
 ) -> None:
     with TemporaryDirectory(dir=working_directory) as temporary_directory:
         delta_path = Path(temporary_directory) / "version.delta"
@@ -116,6 +118,7 @@ def rebuild_version(
             delta_path,
             rebuilt_path,
             expected_sha256=expected_sha256,
+            expected_size=expected_size,
         )
 
 
@@ -130,7 +133,7 @@ def prepare_replacement_delta(
     current_version = get_current_version(stored_file)
     relative_path, full_path = get_version_delta_paths(
         stored_file,
-        cast(int, current_version.version_number),
+        cast(int, getattr(current_version, "version_number", None)),
     )
 
     storage_root = Path(settings.VERSION_STORAGE_PATH)
@@ -157,7 +160,8 @@ def prepare_replacement_delta(
                 rebuilt_path,
                 working_directory=working_directory,
                 delta_size=delta_size,
-                expected_sha256=cast(str, current_version.sha256),
+                expected_sha256=cast(str, getattr(current_version, "sha256", None)),
+                expected_size=cast(int, getattr(current_version, "size_bytes", None)),
             )
     except Exception:
         full_path.unlink(missing_ok=True)
@@ -179,7 +183,7 @@ def record_replacement_version(
     """Call inside the file replacement transaction, with its owner locked."""
     next_version = FileVersion(
         file=stored_file,
-        version_number=cast(int, current_version.version_number) + 1,
+        version_number=cast(int, getattr(current_version, "version_number", None)) + 1,
         previous_version=current_version,
         size_bytes=size_bytes,
         sha256=file_sha256,
@@ -233,16 +237,16 @@ def prepare_version_download(
         while current_version.pk != target_version.pk:
             older_version = versions_by_id.get(current_version.previous_version_id)
             if older_version is None or (
-                cast(int, older_version.version_number)
-                != cast(int, current_version.version_number) - 1
+                cast(int, getattr(older_version, "version_number", None))
+                != cast(int, getattr(current_version, "version_number", None)) - 1
             ):
                 raise ValueError("The version history is incomplete.")
 
             relative_path, delta_path = get_version_delta_paths(
                 stored_file,
-                cast(int, older_version.version_number),
+                cast(int, getattr(older_version, "version_number", None)),
             )
-            delta_size = cast(int | None, older_version.delta_size)
+            delta_size = cast(int | None, getattr(older_version, "delta_size", None))
 
             if (
                 older_version.delta_path != relative_path
@@ -258,7 +262,8 @@ def prepare_version_download(
                 rebuilt_path,
                 working_directory=working_directory,
                 delta_size=delta_size,
-                expected_sha256=cast(str, older_version.sha256),
+                expected_sha256=cast(str, getattr(older_version, "sha256", None)),
+                expected_size=cast(int, getattr(older_version, "size_bytes", None)),
             )
 
             if source_path != latest_path:
@@ -267,6 +272,9 @@ def prepare_version_download(
             source_path = rebuilt_path
             current_version = older_version
 
+        ensure_available_space(
+            download_directory, cast(int, getattr(target_version, "size_bytes", None))
+        )
         checksum = hashlib.sha256()
         with source_path.open("rb") as source_file:
             while chunk := source_file.read(1024 * 1024):
