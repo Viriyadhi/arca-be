@@ -110,29 +110,40 @@ Compression ratio = 850 / 400 = 2.125×
 
 ## 5. Compression Model
 
-Arca must NOT blindly compress every file.
+Arca selects compressed or uncompressed redundant representations by actual size.
 
-The compression engine should determine whether compression is worthwhile.
+Agreed flow, reconfirmed 2026-10-31:
 
-Conceptual flow:
-
-File
+Original file
 ↓
-Inspect file type / characteristics
+Generate a Zstandard candidate using the configured compression level
 ↓
-Estimate or test compressibility
+Compare actual compressed size with original size
 ↓
-Compress
+Keep compressed if strictly smaller; otherwise keep an uncompressed copy
 ↓
-Compare compressed size with original size
+Read back, decompress if needed, and verify original bytes using SHA-256
 ↓
-Keep compressed representation only when worthwhile
+Mark protected only after successful verification
 
 Files such as text, logs, CSV, and some raw data may compress substantially.
 
 Already-compressed formats such as many videos, JPEG images, ZIP archives, and similar formats may provide little additional compression.
 
 Compression policy and thresholds should be configurable rather than scattered as hard-coded values throughout the codebase.
+
+Reconfirmed 2026-10-31: the user identified the redundant-copy rule as
+an existing agreement from the team's first meeting (meeting date unspecified).
+Generate a Zstandard candidate using an adjustable compression level and compare
+its actual byte size with the original. Keep the compressed representation only
+when it is strictly smaller; otherwise store an uncompressed redundant copy,
+including when sizes are equal. Read back the chosen redundant representation,
+decompress it if needed, and verify the recovered original bytes against the
+original SHA-256 before marking that file content as protected. Keep the
+primary original unchanged. No extra percentage or minimum-byte savings margin
+beyond strictly smaller has been agreed. This selection rule applies to
+redundant copies; generated xdelta3 version deltas continue using Zstandard.
+This records agreed behavior, not implemented or verified redundancy processing.
 
 ## 6. Integrity
 
@@ -699,8 +710,9 @@ Confirmed 2026-10-26: start with Zstandard for both redundant-file
 compression and lossless compression of generated xdelta3 version deltas.
 Reusable compression/decompression functions belong to `storage`; `versions`
 calls them after delta generation and before delta application. Redundant-copy
-compression remains selective; selection method and savings thresholds are not
-settled by choosing Zstandard. Compression level remains adjustable and should
+compression remains selective. That algorithm choice left selection open;
+the agreed rule is recorded under the 2026-10-31 reconfirmation.
+Compression level remains adjustable and should
 be evaluated against storage savings and server resource use. A later algorithm
 change is an option for evaluation, not a selected replacement or an automatic
 migration; existing compressed data must remain readable. Limited secondary
@@ -773,6 +785,17 @@ If those local context files are unavailable on another machine, this repository
 file still contains the scoped requirements; ask about missing decisions rather
 than assuming the private context exists there. Do not commit or push updates
 unless explicitly requested.
+
+Confirmed 2026-10-31: keep the backend README concise. It remains the
+entry point and authoritative agreed Files development table. Put detailed
+setup and Git workflow in `docs/development.md`, architecture decisions in
+`docs/architecture.md`, historical Files design evidence in
+`docs/files-design.md`, draft API schemas/examples in `docs/api-proposals.md`,
+and deployment proposals/evidence in `docs/deployment.md`. Update the README's
+short summaries and linked details together; preserve Agreed, Proposed, and
+Implemented and verified distinctions. Do not grow the README with full schema
+examples or frame inventories again. This layout change does not authorize
+application, infrastructure, commit, or deployment changes.
 
 ## 29. Overall Infrastructure Documentation — Confirmed 2026-10-09
 
@@ -882,6 +905,12 @@ version rollback behavior. The recovery control's UI placement, physical handlin
 after a subsequent deletion, and handling of retained history and redundant
 copies remain unresolved. Approval of this recovery route does not approve a
 trash screen or a purge/retention policy.
+
+Confirmed 2026-11-05: automatic recovery triggered by a current-file, ZIP or
+historical download is not approved. Downloads must not repair or recreate
+missing primary content or update recovery/verification state. Preserve the
+core individual-file recovery service and the separately approved deleted-file
+restore route. Any new recovery trigger or endpoint requires a scope revision.
 
 Cancel Upload effects on already accepted files remain unresolved.
 Response schemas, replacement preconditions/failure handling,
