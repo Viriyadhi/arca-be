@@ -51,6 +51,26 @@ setting up a clone; generate migrations when changing models.
 These are the six agreed custom apps. `config` is the Django project package.
 See [architecture](docs/architecture.md) for responsibilities and constraints.
 
+## Authentication API
+
+The account branch integrates Django session authentication through Django REST
+framework with these existing routes:
+
+| Method | Endpoint | Behavior |
+| ------ | -------- | -------- |
+| `POST` | `/api/login/` | Authenticate with `username` and `password`; create a session. |
+| `POST` | `/api/logout/` | End the authenticated session. |
+| `GET` | `/api/me/` | Return the authenticated user's ID, username and email. |
+
+Keep the session cookie for subsequent requests. State-changing requests,
+including login and logout, require a valid CSRF cookie and token. Login rotates
+the token; subsequent requests must use the updated value.
+
+Frontend authentication and CSRF bootstrap integration, plus deployment
+validation, remain unfinished. The `/api/auth/*` paths in
+[API proposals](docs/api-proposals.md) are older proposals, not route aliases.
+Dashboard endpoints remain proposed.
+
 ## Files development reference — agreed 2026-10-13
 
 This table remains the development baseline, including the recovery route

@@ -1,3 +1,164 @@
-from django.test import TestCase
+# unittest initializes fixtures in setUp, rather than __init__.
+# pyright: reportUninitializedInstanceVariable=false
 
-# Create your tests here.
+import json
+from typing import Any
+
+from django.contrib.auth import get_user_model
+from django.test import Client, TestCase
+
+
+class AccountApiTests(TestCase):
+    # Django's dynamic test client needs django-stubs to infer response types.
+    client: Any
+
+    def setUp(self):
+        self.owner = get_user_model().objects.create_user(
+            username="reviewer", password="test-password"
+        )
+        self.client = Client(enforce_csrf_checks=True, raise_request_exception=False)
+
+    def csrf_headers(self):
+        response = self.client.get("/admin/login/")
+        self.assertEqual(response.status_code, 200)
+        return {"HTTP_X_CSRFTOKEN": self.client.cookies["csrftoken"].value}
+
+    def test_login_rejects_missing_csrf_token(self):
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+        )
+        self.assertEqual(result.status_code, 403)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_login_rejects_untrusted_origin_even_with_token(self):
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+            HTTP_ORIGIN="https://untrusted.example",
+            **self.csrf_headers(),
+        )
+        self.assertEqual(result.status_code, 403)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_session_login_profile_and_logout(self):
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+            **self.csrf_headers(),
+        )
+        self.assertEqual(result.status_code, 200)
+        result = self.client.get("/api/me/")
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual(result.json()["id"], self.owner.pk)
+        self.assertNotIn("password", result.json())
+        self.assertEqual(self.client.post("/api/logout/").status_code, 403)
+        token = self.client.cookies["csrftoken"].value
+        self.assertEqual(
+            self.client.post("/api/logout/", HTTP_X_CSRFTOKEN=token).status_code, 200
+        )
+        self.assertEqual(self.client.get("/api/me/").status_code, 403)
+
+    def test_non_object_login_bodies_return_400(self):
+        headers = self.csrf_headers()
+        for body in ([], ["unexpected"], None, "unexpected", 12, True):
+            with self.subTest(body=body):
+                result = self.client.post(
+                    "/api/login/",
+                    json.dumps(body),
+                    content_type="application/json",
+                    **headers,
+                )
+                self.assertEqual(result.status_code, 400)
+                self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_missing_or_non_text_credentials_return_400(self):
+        headers = self.csrf_headers()
+        for body in (
+            {},
+            {"username": "reviewer"},
+            {"username": [], "password": "test-password"},
+            {"username": "reviewer", "password": None},
+            {"username": "reviewer", "password": []},
+            {"username": "reviewer", "password": ""},
+        ):
+            with self.subTest(body=body):
+                result = self.client.post(
+                    "/api/login/", body, content_type="application/json", **headers
+                )
+                self.assertEqual(result.status_code, 400)
+
+    def test_invalid_credentials_do_not_create_a_session(self):
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "incorrect"},
+            content_type="application/json",
+            **self.csrf_headers(),
+        )
+        self.assertEqual(result.status_code, 401)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_inactive_account_cannot_log_in(self):
+        self.owner.is_active = False
+        self.owner.save(update_fields=["is_active"])
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+            **self.csrf_headers(),
+        )
+        self.assertEqual(result.status_code, 401)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_anonymous_profile_and_logout_are_rejected(self):
+        self.assertEqual(self.client.get("/api/me/").status_code, 403)
+        self.assertEqual(
+            self.client.post("/api/logout/", **self.csrf_headers()).status_code, 403
+        )
+
+    def test_login_keeps_existing_form_support(self):
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            **self.csrf_headers(),
+        )
+        self.assertEqual(result.status_code, 200)
+
+
+from django.core.files.uploadedfile import SimpleUploadedFile
+
+from storage.test_utils import StorageTestCase
+
+
+class AccountFilesIntegrationTests(StorageTestCase):
+    def test_session_flows_across_account_and_files(self):
+        self.owner.set_password("integration-test-password")
+        self.owner.save(update_fields=["password"])
+        browser: Any = Client(enforce_csrf_checks=True)
+        self.assertEqual(browser.get("/api/files/").status_code, 401)
+        browser.get("/admin/login/")
+        token = browser.cookies["csrftoken"].value
+        response = browser.post(
+            "/api/login/",
+            {"username": self.owner.username, "password": "integration-test-password"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(browser.get("/api/me/").json()["id"], self.owner.pk)
+        token = browser.cookies["csrftoken"].value
+        response = browser.post(
+            "/api/files/",
+            {"file": SimpleUploadedFile("integration.txt", b"owned content")},
+            HTTP_X_CSRFTOKEN=token,
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(len(browser.get("/api/files/").json()["files"]), 1)
+        self.assertEqual(
+            browser.post("/api/logout/", HTTP_X_CSRFTOKEN=token).status_code, 200
+        )
+        self.assertEqual(browser.get("/api/files/").status_code, 401)
+        self.assertEqual(browser.get("/api/me/").status_code, 403)

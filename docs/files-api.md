@@ -19,9 +19,16 @@ session. Never send an owner/user ID to choose whose storage to access.
   on the frontend's origin is the simplest starting point.
 - Unsafe methods (`POST`, `PUT`, `PATCH`, `DELETE`) also need the existing CSRF
   token in `X-CSRFToken`. CSRF protection remains enabled.
-- Login/logout and CSRF-token bootstrap APIs belong to account integration.
-  This checkout currently exposes Django admin login, not public authentication
-  API routes. Agree that interface with the accounts developer before wiring it.
+- Account session routes are now integrated: `POST /api/login/` accepts a
+  username/password object or form and returns a success message;
+  `POST /api/logout/` ends the session; `GET /api/me/` returns the signed-in
+  user's ID, username and email. A successful login rotates the CSRF token, so
+  subsequent unsafe requests must use the updated cookie value.
+- Login itself requires CSRF protection. No dedicated frontend CSRF-bootstrap
+  endpoint was added; agree that browser flow before frontend integration.
+  Isolated tests obtain the initial token through the existing admin login page.
+- Anonymous account profile/logout requests return `403` under the current
+  REST Framework session policy; anonymous Files requests return `401`.
 - Cross-origin serving requires a separate origin/cookie/CSRF configuration
   decision. Do not assume CORS is configured.
 - Send multipart data using `FormData`; let the browser set its `Content-Type`
@@ -172,7 +179,9 @@ and missing-file recoveries; SQLite skips those locking checks.
   disk checks and the core individual-file recovery service implemented.
 - [x] Downloads leave missing primary files unchanged; automatic repair removed.
 - [x] Repeatable lifecycle, failure, ownership, CSRF and concurrency tests added.
-- [ ] Frontend integration and the account session/CSRF bootstrap contract.
+- [x] Existing account session routes integrated with Files, including login
+  CSRF protection, input validation and cross-app session tests.
+- [ ] Frontend integration and its CSRF-bootstrap/cookie flow.
 - [ ] Quota enforcement: agree the allocatable budget and byte-accounting basis,
   then connect `quotas` to storage-changing operations. Current code checks
   filesystem capacity, not a user's personal allowance.

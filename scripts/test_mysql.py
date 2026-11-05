@@ -91,6 +91,7 @@ def main() -> int:
                     "-B",
                     "manage.py",
                     "test",
+                    "accounts",
                     "files",
                     "storage",
                     "versions",
