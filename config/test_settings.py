@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "files",
     "versions",
     "storage",
+    "rest_framework",
 ]
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
