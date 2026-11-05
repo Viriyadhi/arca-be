@@ -99,6 +99,14 @@ class Folder(models.Model):
                     {"name": "A folder with this name already exists here."}
                 )
 
+            if File.objects.filter(
+                owner_id=self.owner_id,
+                folder_id=self.parent_id,
+                name=name,
+                deleted_at__isnull=True,
+            ).exists():
+                raise ValidationError({"name": "A file already uses this name here."})
+
 
 class File(models.Model):
     owner_id: int | None

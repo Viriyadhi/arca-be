@@ -192,6 +192,69 @@ class FilesApiTests(StorageTestCase):
             child.pk,
         )
 
+    def test_folder_creation_rejects_active_filename_even_when_primary_is_missing(self):
+        parent = create_folder(self.owner, "Documents")
+        for folder in (None, parent):
+            with self.subTest(parent_id=folder.pk if folder else None):
+                stored = self.upload("notes.txt", b"retained metadata", folder=folder)
+                primary = get_file_path(self.owner, stored)
+                primary.unlink()
+                response = self.client.post(
+                    "/api/folders/",
+                    {"name": "notes.txt", "parent_id": stored.folder_id},
+                    content_type="application/json",
+                )
+                self.assertEqual(response.status_code, 400)
+                self.assertFalse(
+                    Folder.objects.filter(
+                        owner=self.owner, parent=folder, name="notes.txt"
+                    ).exists()
+                )
+                self.assertFalse(primary.exists())
+                stored.refresh_from_db()
+                self.assertIsNone(stored.deleted_at)
+
+    def test_folder_creation_can_reuse_a_deleted_filename(self):
+        stored = self.upload("notes.txt", b"deleted contents")
+        delete_file(self.owner, stored.pk)
+        retained = get_deleted_file_path(self.owner, stored)
+        response = self.client.post(
+            "/api/folders/", {"name": "notes.txt"}, content_type="application/json"
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(get_file_path(self.owner, stored).is_dir())
+        self.assertEqual(retained.read_bytes(), b"deleted contents")
+        self.assertEqual(
+            self.client.post(f"/api/files/{stored.pk}/restore/").status_code, 400
+        )
+        stored.refresh_from_db()
+        self.assertIsNotNone(stored.deleted_at)
+        self.assertFalse(stored.has_been_restored)
+
+    def test_restore_rejects_corrupt_retained_bytes_without_consuming_recovery(self):
+        original = b"original retained bytes"
+        for content in (b"X" + original[1:], original[:-1]):
+            with self.subTest(content=content):
+                stored = self.upload(f"deleted-{len(content)}.txt", original)
+                delete_file(self.owner, stored.pk)
+                retained = get_deleted_file_path(self.owner, stored)
+                retained.write_bytes(content)
+                metadata = File.objects.filter(pk=stored.pk).values().get()
+                response = self.client.post(f"/api/files/{stored.pk}/restore/")
+                self.assertEqual(response.status_code, 503)
+                self.assertIn("error", response.json())
+                self.assertEqual(
+                    File.objects.filter(pk=stored.pk).values().get(), metadata
+                )
+                self.assertFalse(get_file_path(self.owner, stored).exists())
+                self.assertEqual(retained.read_bytes(), content)
+                retained.write_bytes(original)
+                self.assertEqual(
+                    self.client.post(f"/api/files/{stored.pk}/restore/").status_code,
+                    200,
+                )
+                self.assertEqual(get_file_path(self.owner, stored).read_bytes(), original)
+
     def test_anonymous_requests_and_csrf_are_rejected(self):
         stored = self.upload()
         version_id = FileVersion.objects.get(file=stored).pk

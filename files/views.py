@@ -773,7 +773,7 @@ def file_restore_view(request, file_id):
             },
             status=404,
         )
-    except (DatabaseError, OSError) as error:
+    except (DatabaseError, OSError, ValueError) as error:
         logger.exception("File could not be recovered from deleted-file storage.")
 
         return JsonResponse(

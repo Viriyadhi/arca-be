@@ -1,7 +1,7 @@
 import logging
 import os
 from contextlib import AbstractContextManager
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile, mkdtemp
 from typing import cast
@@ -1323,7 +1323,16 @@ def restore_file(
                     "The original folder is unavailable on storage."
                 )
 
-            source_stat = deleted_path.stat()
+            with deleted_path.open("rb") as retained_file:
+                source_stat = os.fstat(retained_file.fileno())
+                if (
+                    source_stat.st_size != stored_file.size_bytes
+                    or file_digest(retained_file, "sha256").hexdigest()
+                    != stored_file.sha256
+                ):
+                    raise ValueError(
+                        "The retained file does not match its saved size and checksum."
+                    )
 
             stored_file.deleted_at = None
             stored_file.has_been_restored = True
