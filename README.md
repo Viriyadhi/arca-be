@@ -69,7 +69,25 @@ the token; subsequent requests must use the updated value.
 Frontend authentication and CSRF bootstrap integration, plus deployment
 validation, remain unfinished. The `/api/auth/*` paths in
 [API proposals](docs/api-proposals.md) are older proposals, not route aliases.
-Dashboard endpoints remain proposed.
+
+## Dashboard API — work in progress
+
+The dashboard currently exposes two session-authenticated routes:
+
+| Method | Endpoint | Current behavior |
+| ------ | -------- | ---------------- |
+| `GET` | `/api/dashboard/` | Filesystem usage for configured primary and redundancy paths. |
+| `GET` | `/api/dashboard/system/` | CPU usage, memory usage and elapsed time since the monitoring module initialized. |
+
+Filesystem usage measures the containing filesystem, not each directory; paths on
+one filesystem can report identical capacity figures. Protection and compression
+statistics remain unimplemented and return `null` with `not_implemented` status.
+Personal quota reporting is unfinished. These routes do not establish production
+or frontend readiness.
+
+The views currently live in `accounts/dashboard_views.py`; moving them to the
+agreed `dashboard` app remains unfinished. The six-app responsibility boundary
+above remains the agreed architecture.
 
 ## Files development reference — agreed 2026-10-13
 
