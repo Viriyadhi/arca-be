@@ -112,6 +112,13 @@ Source present on 2026-10-31: `accounts`, `files`, `versions` and `storage`
 are registered; `quotas` and `dashboard` remain planned. App registration does
 not mean all responsibilities are implemented.
 
+Implementation update, 2026-11-05: the combined branch retains Files and account
+session APIs and adds the existing dashboard storage/system endpoints. Those
+dashboard views currently live under `accounts`; moving them to the agreed
+`dashboard` app remains unfinished. Protection/compression aggregates and quota
+enforcement are still incomplete. This records partial implementation, without
+changing the target responsibilities or approving additional metrics or schemas.
+
 Dashboard schemas and collection behavior remain [API proposals](api-proposals.md);
 reviewing those designs does not authorize implementation.
 

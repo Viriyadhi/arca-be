@@ -134,7 +134,7 @@ from storage.test_utils import StorageTestCase
 
 
 class AccountFilesIntegrationTests(StorageTestCase):
-    def test_session_flows_across_account_and_files(self):
+    def test_session_flows_across_account_files_and_dashboard(self):
         self.owner.set_password("integration-test-password")
         self.owner.save(update_fields=["password"])
         browser: Any = Client(enforce_csrf_checks=True)
@@ -157,8 +157,11 @@ class AccountFilesIntegrationTests(StorageTestCase):
         )
         self.assertEqual(response.status_code, 201)
         self.assertEqual(len(browser.get("/api/files/").json()["files"]), 1)
+        self.assertEqual(browser.get("/api/dashboard/").status_code, 200)
+        self.assertEqual(browser.get("/api/dashboard/system/").status_code, 200)
         self.assertEqual(
             browser.post("/api/logout/", HTTP_X_CSRFTOKEN=token).status_code, 200
         )
         self.assertEqual(browser.get("/api/files/").status_code, 401)
         self.assertEqual(browser.get("/api/me/").status_code, 403)
+        self.assertEqual(browser.get("/api/dashboard/").status_code, 403)
