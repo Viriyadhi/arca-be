@@ -56,13 +56,13 @@ are local development defaults. A `.env` file is not loaded automatically.
 Run from the backend checkout after installing requirements and `xdelta3`:
 
 ```bash
-.venv/bin/python -B manage.py test accounts files storage versions --settings=config.test_settings
+.venv/bin/python -B manage.py test accounts dashboard files storage versions --settings=config.test_settings
 ```
 
 PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe -B manage.py test accounts files storage versions --settings=config.test_settings
+.\.venv\Scripts\python.exe -B manage.py test accounts dashboard files storage versions --settings=config.test_settings
 ```
 
 The test settings use a temporary SQLite database without loading the normal

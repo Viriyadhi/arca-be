@@ -7,6 +7,15 @@ methods/routes explicitly agreed in the [README baseline](../README.md#files-dev
 take precedence. The current source includes Files/versioning routes; older
 review notes are not a current routing audit.
 
+**Implementation update — reviewed 2026-11-06:** session authentication uses
+`/api/login/`, `/api/logout/` and `/api/me/`; the `/api/auth/*` routes below are
+older proposals, not aliases. The backend also exposes partial
+`/api/dashboard/` and `/api/dashboard/system/` responses from `dashboard`.
+The proposed complete dashboard schemas, cached collection and refresh behavior
+below are not implemented. `psutil==7.2.2` is now in `requirements.txt`.
+See the [README's current API summaries](../README.md#authentication-api)
+for implemented behavior and remaining integration work.
+
 Dashboard/account/quota route names, response schemas, sampling and refresh
 choices below remain proposed unless separately marked agreed. JSON examples
 are synthetic mockup data. Later confirmed search, deletion, compression and
@@ -46,7 +55,8 @@ dashboard response. The finalized proposal uses independent authenticated
 from the main response. React fetches both when the page opens, then refreshes
 them independently. Both routes can remain in the proposed `dashboard` Django
 app. The route names, response schema, collection/cache implementation, and
-refresh intervals remain proposed; the split is agreed, not implemented.
+refresh intervals remain proposed. The split was agreed in this design review;
+the partial implementation is described in the update above.
 
 | Proposed endpoint | Responsibility | Proposed refresh while visible |
 | --- | --- | --- |
@@ -195,9 +205,10 @@ The main dashboard response no longer contains a `system` object in this proposa
 ### System collection and refresh — proposed, 2026-10-09
 
 Read metrics on the Debian NAS server, not in the browser or from the Django
-process alone. A proposed Python dependency is `psutil`; it is not currently
-listed in the inspected backend requirements. No dependency or collector was
-installed by this design discussion.
+process alone. At the 2026-10-09 review, the proposed Python dependency `psutil`
+was not listed in the inspected backend requirements. No dependency or
+collector was installed by that design discussion; see the implementation
+update above for the current dependency status.
 
 | Metric | Proposed source | Response value |
 | --- | --- | --- |

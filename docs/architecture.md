@@ -112,12 +112,13 @@ Source present on 2026-10-31: `accounts`, `files`, `versions` and `storage`
 are registered; `quotas` and `dashboard` remain planned. App registration does
 not mean all responsibilities are implemented.
 
-Implementation update, 2026-11-05: the combined branch retains Files and account
-session APIs and adds the existing dashboard storage/system endpoints. Those
-dashboard views currently live under `accounts`; moving them to the agreed
-`dashboard` app remains unfinished. Protection/compression aggregates and quota
-enforcement are still incomplete. This records partial implementation, without
-changing the target responsibilities or approving additional metrics or schemas.
+Implementation update, 2026-11-06: the combined branch retains Files and account
+session APIs and the existing dashboard storage/system endpoints. Dashboard
+views, routes and tests now live in the registered `dashboard` app; `accounts`
+owns authentication and account information. Protection/compression aggregates
+and quota enforcement are still incomplete. This records partial implementation,
+without changing the target responsibilities or approving additional metrics or
+schemas.
 
 Dashboard schemas and collection behavior remain [API proposals](api-proposals.md);
 reviewing those designs does not authorize implementation.
@@ -150,7 +151,7 @@ Ownership/authorization checks, path/name validation, quota enforcement,
 capacity checks, safe handling of failed operations, and metadata/filesystem
 consistency are obligations of the relevant operations across these apps.
 Upload replacement and deletion semantics, quota byte accounting, additional
-compression-policy tuning, authentication mechanism, exact
+compression-policy tuning, frontend session/CSRF integration, exact
 API contracts, and public ingress/deployment remain unresolved; freezing the
 app list does not select them or add stretch features.
 

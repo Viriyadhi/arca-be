@@ -6,8 +6,10 @@ management, linear version history, and compression-aware redundant storage.
 **In development:** Files operations, version history, verified redundant copies,
 and the core individual-file recovery service are implemented. Downloads do not
 automatically repair missing primary files. See the [Files API handoff](docs/files-api.md)
-for current behavior, tests, and open decisions. Quotas, dashboard reporting,
-frontend integration, and public HTTPS deployment remain unfinished.
+for current behavior, tests, and open decisions. Account session APIs and partial
+dashboard storage/system reporting are integrated. Quotas, dashboard protection
+and compression summaries, frontend integration, and public HTTPS deployment
+remain unfinished.
 
 ## Local development
 
@@ -46,14 +48,14 @@ setting up a clone; generate migrations when changing models.
 | `versions`  | Linear history, xdelta3 reverse deltas and verified historical reconstruction.       |
 | `storage`   | Compression selection, redundant copies, verification and current-file recovery.     |
 | `quotas`    | Personal allocation and usage enforcement; planned.                                  |
-| `dashboard` | Whole-NAS summaries and separate system metrics; planned.                            |
+| `dashboard` | Whole-NAS summaries and separate system metrics; partially implemented.              |
 
 These are the six agreed custom apps. `config` is the Django project package.
 See [architecture](docs/architecture.md) for responsibilities and constraints.
 
 ## Authentication API
 
-The account branch integrates Django session authentication through Django REST
+The backend integrates Django session authentication through Django REST
 framework with these existing routes:
 
 | Method | Endpoint | Behavior |
@@ -85,9 +87,9 @@ statistics remain unimplemented and return `null` with `not_implemented` status.
 Personal quota reporting is unfinished. These routes do not establish production
 or frontend readiness.
 
-The views currently live in `accounts/dashboard_views.py`; moving them to the
-agreed `dashboard` app remains unfinished. The six-app responsibility boundary
-above remains the agreed architecture.
+The views and routes live in the `dashboard` app; `accounts` owns authentication
+and account information. The six-app responsibility boundary above remains the
+agreed architecture.
 
 ## Files development reference — agreed 2026-10-13
 
