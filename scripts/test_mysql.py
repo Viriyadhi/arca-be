@@ -92,6 +92,7 @@ def main() -> int:
                     "manage.py",
                     "test",
                     "accounts",
+                    "dashboard",
                     "files",
                     "storage",
                     "versions",

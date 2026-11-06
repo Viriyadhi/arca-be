@@ -64,7 +64,7 @@ class DashboardApiTests(TestCase):
         self.assertFalse(result.json()["storage"]["primary"]["available"])
 
     def test_failed_primary_read_keeps_secondary_metrics_available(self):
-        from .dashboard_views import shutil
+        from .views import shutil
 
         original_usage = shutil.disk_usage
 
@@ -73,9 +73,7 @@ class DashboardApiTests(TestCase):
                 raise OSError("simulated unreadable primary")
             return original_usage(path)
 
-        with patch(
-            "accounts.dashboard_views.shutil.disk_usage", side_effect=read_usage
-        ):
+        with patch("dashboard.views.shutil.disk_usage", side_effect=read_usage):
             result = self.client.get("/api/dashboard/")
         self.assertEqual(result.status_code, 200)
         storage = result.json()["storage"]
@@ -85,7 +83,7 @@ class DashboardApiTests(TestCase):
 
     def test_unavailable_system_metrics_return_503(self):
         with patch(
-            "accounts.dashboard_views.psutil.virtual_memory",
+            "dashboard.views.psutil.virtual_memory",
             side_effect=OSError("simulated metrics failure"),
         ):
             result = self.client.get("/api/dashboard/system/")

@@ -75,6 +75,7 @@ INSTALLED_APPS = [
     "files.apps.FilesConfig",
     "versions.apps.VersionsConfig",
     "storage.apps.StorageConfig",
+    "dashboard.apps.DashboardConfig",
 ]
 
 AUTH_USER_MODEL = "accounts.User"

@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "files",
     "versions",
     "storage",
+    "dashboard",
     "rest_framework",
 ]
 MIDDLEWARE = [
