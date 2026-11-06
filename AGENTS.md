@@ -914,8 +914,8 @@ restore route. Any new recovery trigger or endpoint requires a scope revision.
 
 Cancel Upload effects on already accepted files remain unresolved.
 Response schemas, replacement preconditions/failure handling,
-quota accounting, storage-bar scope, ZIP limits, and selective-compression
-thresholds remain open where not explicitly agreed.
+quota accounting, storage-bar scope, and ZIP limits remain open where not
+explicitly agreed.
 Supporting account/quota/dashboard routes and detailed implementation examples
 retain their existing proposal status. Extra Files-page actions or route changes
 require a user scope revision. The six-app list stays unchanged; earlier broader
