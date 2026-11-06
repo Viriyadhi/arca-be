@@ -1,7 +1,5 @@
 # Local agent instructions
-/AGENTS.md
-/agents.md
-/AGENTS.MD
+
 
 # Project's Python virtual environment
 /.venv/
@@ -13,7 +11,7 @@ __pycache__/
 # Local SQLite database and its temporary files
 /db.sqlite3
 /db.sqlite3-journal
-/db.sqlite3-wal
+/db.sqlite3-wal2
 /db.sqlite3-shm
 
 # Local environment variables and secrets; keep example templates

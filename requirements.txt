@@ -3,3 +3,6 @@ Django==6.1.1
 mysqlclient==2.3.0
 sqlparse==0.6.0
 python-dotenv
+zstandard==0.25.0
+djangorestframework==3.18.3
+psutil==7.2.2

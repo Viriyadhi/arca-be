@@ -19,7 +19,39 @@ load_dotenv()
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+PRIMARY_STORAGE_PATH = (
+    Path(
+        os.environ.get(
+            "PRIMARY_STORAGE_PATH",
+            str(BASE_DIR.parent / "test-storage" / "primary"),
+        )
+    )
+    .expanduser()
+    .resolve()
+)
 
+VERSION_STORAGE_PATH = (
+    Path(
+        os.environ.get(
+            "VERSION_STORAGE_PATH",
+            str(BASE_DIR.parent / "test-storage" / "secondary" / "versions"),
+        )
+    )
+    .expanduser()
+    .resolve()
+)
+
+
+REDUNDANCY_STORAGE_PATH = (
+    Path(
+        os.environ.get(
+            "REDUNDANCY_STORAGE_PATH",
+            str(BASE_DIR.parent / "test-storage" / "secondary" / "redundancy"),
+        )
+    )
+    .expanduser()
+    .resolve()
+)
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
@@ -43,6 +75,11 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "accounts.apps.AccountsConfig",
     "quotas.apps.QuotasConfig"
+    "rest_framework",
+    "files.apps.FilesConfig",
+    "versions.apps.VersionsConfig",
+    "storage.apps.StorageConfig",
+    "dashboard.apps.DashboardConfig",
 ]
 
 AUTH_USER_MODEL = "accounts.User"
@@ -51,7 +88,7 @@ MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware",
+    "files.middleware.FileUploadCsrfMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",

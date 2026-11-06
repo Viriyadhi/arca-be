@@ -1,0 +1,192 @@
+# Files API handoff
+
+[Back to README](../README.md)
+
+Implementation reference reviewed 2026-11-05. The README's agreed Files table
+still defines scope. This guide describes the current backend, not a completed
+frontend integration or deployment. Pending decisions are listed below.
+
+Optional query parameter names, response shapes and error status choices below
+describe the current implementation; they are not additional agreed product
+features or separately ratified team API contracts.
+
+## Authentication and frontend setup
+
+All operations use the signed-in Django session; ownership comes from that
+session. Never send an owner/user ID to choose whose storage to access.
+
+- Send the session cookie with requests. A development proxy keeping `/api/`
+  on the frontend's origin is the simplest starting point.
+- Unsafe methods (`POST`, `PUT`, `PATCH`, `DELETE`) also need the existing CSRF
+  token in `X-CSRFToken`. CSRF protection remains enabled.
+- Account session routes are now integrated: `POST /api/login/` accepts a
+  username/password object or form and returns a success message;
+  `POST /api/logout/` ends the session; `GET /api/me/` returns the signed-in
+  user's ID, username and email. A successful login rotates the CSRF token, so
+  subsequent unsafe requests must use the updated cookie value.
+- Login itself requires CSRF protection. No dedicated frontend CSRF-bootstrap
+  endpoint was added; agree that browser flow before frontend integration.
+  Isolated tests obtain the initial token through the existing admin login page.
+- Anonymous account profile/logout requests return `403` under the current
+  REST Framework session policy; anonymous Files requests return `401`.
+- Cross-origin serving requires a separate origin/cookie/CSRF configuration
+  decision. Do not assume CORS is configured.
+- Send multipart data using `FormData`; let the browser set its `Content-Type`
+  and boundary. Send JSON with `Content-Type: application/json`.
+
+## Requests and success responses
+
+Paths include the trailing slash. Root storage is represented by an omitted
+listing folder ID or JSON `null` when moving a file.
+
+| Request | Input | Success |
+| --- | --- | --- |
+| `GET /api/files/` | Optional `folder_id`, `search`, `ordering`, `protection` query parameters | `200 {"files": [...]}` |
+| `GET /api/folders/` | Optional positive integer `parent_id` | `200 {"folders": [...]}` |
+| `GET /api/folders/{id}/` | No body | `200 {"folder": {..., "breadcrumbs": [...]}}` |
+| `POST /api/folders/` | JSON `{"name": "Documents", "parent_id": null}`; parent ID optional | `201 {"folder": {...}}` |
+| `POST /api/files/` | Multipart: exactly one `file`; optional positive integer `folder_id`; optional `conflict_action=keep_both` | `201 {"file": {...}, "warning": null_or_text}` |
+| `GET /api/files/{id}/` | No body | `200 {"file": {...}}`, including uploader, current version and protection |
+| `PUT /api/files/{id}/content/` | Multipart: exactly one `file` containing the complete new content | `200 {"file": {...}, "warning": null_or_text}` |
+| `PATCH /api/files/{id}/` | JSON `{"name": "renamed.txt"}` OR `{"folder_id": 123}`; use `null` for root | `200 {"file": {...}}` |
+| `DELETE /api/files/{id}/` | No body | `204`, empty body |
+| `POST /api/files/{id}/restore/` | No body | `200 {"file": {...}}` |
+| `GET /api/files/{id}/download/` | No body | `200`, attachment stream |
+| `POST /api/files/download/` | JSON `{"file_ids": [123, 456]}` | `200`, ZIP attachment stream |
+| `GET /api/files/{id}/versions/` | No body | `200 {"file": {...}, "version_count": n, "versions": [...]}` |
+| `GET /api/files/{id}/versions/{version_id}/download/` | No body; version ID is the history row's `id`, not its version number | `200`, attachment stream |
+
+Each multipart request handles one file. The frontend can submit multiple files
+as separate requests. Omitting `folder_id` uploads to root. Filenames and folder
+names are case-sensitive; Keep Both picks an available suffix such as `notes (1).txt`.
+Deleted files do not block a new upload using the former name.
+
+### Browse, search and sort
+
+- Without search, omitted `folder_id` lists root files; otherwise it lists that
+  folder's immediate files. Load its subfolders through `/api/folders/`.
+- A nonblank `search` matches filenames case-insensitively across all of the
+  current user's active files, regardless of the displayed folder. It does not
+  search file contents or folder names.
+- `ordering`: `name` (default), `-name`, `modified_at`, `-modified_at`.
+  Modification sorting uses the file's `updated_at`; ties use its ID.
+- `protection`: `all` (default) or `unprotected`. Pending, failed, missing,
+  unavailable and stale-version backups count as unprotected.
+- Folder listings currently sort by name and have no search/filter parameters.
+
+### Metadata
+
+File list entries contain `id`, `name`, `folder_id`, `size_bytes`, `created_at`,
+`updated_at`, and `protection`. Detail adds `sha256`,
+`uploader: {id, username}`, and `current_version: {id, version_number, created_at}`.
+Mutation responses contain the basic file metadata, including SHA-256; refetch
+details or the listing for the resulting protection information.
+
+The `protection` object contains:
+
+```json
+{
+  "is_protected": true,
+  "verification_status": "verified",
+  "verified_at": "2026-11-05T00:00:00Z",
+  "compression_algorithm": "zstd",
+  "stored_size_bytes": 100,
+  "saved_bytes": 900,
+  "compression_ratio": 10.0
+}
+```
+
+This is an illustrative shape, not live data. Raw copies have a `null`
+compression algorithm. When unprotected, compression/savings fields are `null`.
+An empty verified raw file has a `null` ratio to avoid division by zero.
+
+History entries contain `id`, `version_number`, `previous_version_id`,
+`size_bytes`, `sha256`, `created_at`, and `is_current`, newest first. Historical
+downloads use the file's current name. Internal storage paths are not returned.
+
+## Upload, protection and failures
+
+Uploading/replacing first saves primary content and its version metadata, then
+synchronously attempts redundant-copy creation and verification. The response
+waits for that attempt; there is no background job or progress endpoint.
+
+A non-null `warning` with upload `201` or replacement `200` means the content
+was saved but protection could not be confirmed. Show that warning and refresh
+the listing; do not upload the same content again automatically. A missing or
+stale backup is never counted as protecting the latest content.
+
+Compression keeps Zstandard output only when strictly smaller than the
+original. Raw and compressed copies are read back and checked against the
+original SHA-256. GET metadata uses that recorded verification plus present
+path/size checks; it does not rehash the entire backup for each listing.
+
+| Status | Meaning / frontend action |
+| --- | --- |
+| `400` | Invalid fields, filename conflicts or a rejected restore; display the error. |
+| `401` | No authenticated session. |
+| `403` | CSRF rejection or an account without storage access. CSRF responses may be HTML. |
+| `404` | Missing or inaccessible file/folder/version metadata; some mutation paths also use this for missing physical content. Other users' IDs do not grant access. |
+| `405` | Wrong HTTP method. |
+| `503` | Storage, database or reconstruction failure. Refetch state before retrying a mutation: a failed acknowledgement can leave the outcome uncertain. |
+| `507` | Insufficient disk space detected while preparing/writing content, history, recovery or download workspace. |
+
+View errors use either `{"error": "message"}` or `{"errors": [...]}`;
+some validation errors instead use `{"errors": {"field": ["message"]}}`.
+Check the status and response content type before parsing JSON. A successful
+`204` and attachment streams are not JSON responses.
+
+Disk checks use the actual destination filesystem, including occupied temporary
+files. Compressed output is checked by output chunk, not by an arbitrary
+compression-savings threshold. Delta generation uses the older target size as
+an initial workspace estimate. Checks do not reserve space against concurrent
+writes; actual I/O failures are still handled. Backup verification currently
+needs temporary decompressed bytes on secondary storage, so allow working
+space beyond the final compressed copy size.
+
+## Downloads and recovery
+
+Current, ZIP and historical downloads do not repair or recreate missing primary
+content. Missing primary bytes fail the request without modifying primary,
+redundant-copy or version metadata. Download-triggered recovery is not approved.
+
+The core individual-file recovery service remains available internally. It
+checks SHA-256 and size before publishing recovered bytes and never overwrites
+an existing primary file. No automatic download trigger or additional recovery
+endpoint has been approved. Missing folders/whole disks are not recreated.
+
+Historical reconstruction then follows reverse deltas and verifies each step.
+Missing/corrupt deltas fail the request; they are not replaced with guessed
+content. The current full file stays on primary storage, and history is not a
+set of full retained copies.
+
+ZIPs contain selected owned active files, preserve relative folder paths, and
+deduplicate repeated IDs. No folder ZIP, trash screen, purge endpoint or
+historical rollback endpoint is implemented by this scope.
+
+Deleted-file restore is separate from repairing missing current bytes. Restore
+uses the original folder/name and rejects conflicts without changing retained
+contents. The provisional one-successful-restore-per-lifetime rule is enforced.
+
+## Verification and remaining integration
+
+Run the isolated tests as described in [development](development.md#automated-tests).
+They use temporary database/storage data and the real xdelta3 executable.
+The MySQL-specific tests exercise simultaneous Keep Both uploads, replacements
+and missing-file recoveries; SQLite skips those locking checks.
+
+- [x] Agreed Files routes and core operations implemented.
+- [x] Reverse-delta history, verified redundancy, protection details/filtering,
+  disk checks and the core individual-file recovery service implemented.
+- [x] Downloads leave missing primary files unchanged; automatic repair removed.
+- [x] Repeatable lifecycle, failure, ownership, CSRF and concurrency tests added.
+- [x] Existing account session routes integrated with Files, including login
+  CSRF protection, input validation and cross-app session tests.
+- [ ] Frontend integration and its CSRF-bootstrap/cookie flow.
+- [ ] Quota enforcement: agree the allocatable budget and byte-accounting basis,
+  then connect `quotas` to storage-changing operations. Current code checks
+  filesystem capacity, not a user's personal allowance.
+- [ ] **Needs team confirmation:** one successful deleted-file recovery per
+  file lifetime; development remains provisional.
+- [ ] Cancel Upload effects on accepted files, ZIP limits and retained-data
+  policies remain undecided. No new policy has been assumed.
+- [ ] Shared staging/browser integration and public HTTPS deployment.

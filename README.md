@@ -1,194 +1,162 @@
 # Arca Backend
 
-## 1. Install the tools
+Django backend for **Web-Based NAS with Version Control**: multi-user file
+management, linear version history, and compression-aware redundant storage.
 
-Install these on Windows:
+**In development:** Files operations, version history, verified redundant copies,
+and the core individual-file recovery service are implemented. Downloads do not
+automatically repair missing primary files. See the [Files API handoff](docs/files-api.md)
+for current behavior, tests, and open decisions. Account session APIs and partial
+dashboard storage/system reporting are integrated. Quotas, dashboard protection
+and compression summaries, frontend integration, and public HTTPS deployment
+remain unfinished.
 
-- [Python 3.14, 64-bit](https://www.python.org/downloads/windows/)
-- [MySQL Community Server 8.4](https://dev.mysql.com/downloads/mysql/) — choose the Windows MSI installer.
+## Local development
 
-Use MySQL Configurator to set a root password and configure a Windows service.
-Keep port **3306**, and leave **Open Windows Firewall ports for network access** unchecked.
-See the [official Windows installation guide](https://dev.mysql.com/doc/refman/8.4/en/windows-installation.html).
+Requires Python 3.14, MySQL 8.4, Git, and the `xdelta3` executable on `PATH`.
+Python dependencies are pinned in [requirements.txt](requirements.txt).
 
-Use **PowerShell** for the commands below.
+For a new clone, follow [development setup](docs/development.md). Once the
+virtual environment and database are ready and `MYSQL_PASSWORD` is set:
 
-## 2. Git workflow
+**Linux**
 
-Work on your own branch, open pull requests into **develop**, and merge tested releases from **develop** into **main**.
-Do not commit directly to either shared branch.
-
-Use `feat/task-name` for features or `fix/task-name` for bug fixes.
-Replace `feat/file-upload` below with your own branch name, and use the same name when pushing.
-
-### First-time clone
-
-Copy the HTTPS or SSH clone URL from GitHub's **Code** menu. The example uses HTTPS:
-
-```powershell
-git clone --branch main https://github.com/Viriyadhi/arca-be.git
-cd arca-be
-git checkout --track origin/develop
+```bash
+.venv/bin/python manage.py check
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py runserver 127.0.0.1:8000
 ```
 
-`checkout --track` creates a local `develop` linked to GitHub's branch.
-Do not use `--single-branch` when cloning; the remote `develop` branch is needed too.
-If already cloned, skip this step. Then choose the appropriate workflow below.
-
-### Start a new task
-
-Before working, check `git status --short`. Commit or temporarily stash unfinished work before switching branches.
-Update `develop` first, then create your task branch from it:
-
-```powershell
-git checkout develop
-git pull --ff-only origin develop
-git checkout -b feat/file-upload
-```
-
-`pull --ff-only` updates without creating a merge commit and stops if histories diverge.
-
-### Continue an existing task
-
-With your current work safely committed or stashed, switch to your existing branch and bring in the latest `develop`:
-
-```powershell
-git checkout feat/file-upload
-git fetch origin
-git merge origin/develop
-```
-
-`fetch` downloads remote updates; `merge` incorporates them into your task branch without rewriting commits.
-Do not create a new branch for the same task every session.
-`git pull --ff-only origin feat/file-upload` before merging `origin/develop`.
-If Git reports conflicts or divergent histories, resolve them before continuing; do not force-push to bypass them.
-
-### Push your work
-
-Before pushing, bring in the latest `develop` using the existing-task steps above, then test and commit your changes.
-Push your task branch, not `develop` or `main`:
-
-```powershell
-git push origin feat/file-upload
-```
-
-Open a pull request with **develop** as the base branch.
-
-## 3. Install Python packages
-
-From the project folder:
-
-```powershell
-py -3.14 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-```
-
-`-m venv` creates the isolated Python environment; `-r` installs the listed dependencies.
-
-## 4. Keep MySQL local
-
-Open the MySQL configuration file as administrator, normally:
-`C:\ProgramData\MySQL\MySQL Server 8.4\my.ini`.
-
-Under its existing `[mysqld]` section, add or update:
-
-```ini
-bind-address=127.0.0.1
-mysqlx-bind-address=127.0.0.1
-```
-
-Save, then restart your MySQL service through Windows **Services**.
-If it is an existing shared installation, check with its users before restarting.
-
-Check the listening addresses:
-
-```powershell
-Get-NetTCPConnection -State Listen -LocalPort 3306,33060
-```
-
-Both should show `127.0.0.1` under LocalAddress, not `0.0.0.0` or `::`.
-Port 33060 may be absent if MySQL's X Protocol is disabled.
-
-## 5. Create your database
-
-Open MySQL using your root password:
-
-```powershell
-& "C:\Program Files\MySQL\MySQL Server 8.4\bin\mysql.exe" -u root -p
-```
-
-Adjust the path if you installed elsewhere.
-
-At `mysql>`, replace the password placeholder and run:
-
-```sql
-CREATE DATABASE arca_dev CHARACTER SET utf8mb4;
-CREATE USER 'arca_app'@'127.0.0.1' IDENTIFIED BY 'YOUR_LOCAL_PASSWORD';
-GRANT ALL PRIVILEGES ON arca_dev.* TO 'arca_app'@'127.0.0.1';
-exit;
-```
-
-This creates a Unicode database and an account that can manage its tables.
-If either already exists, check it rather than deleting it.
-
-Each developer uses their **own local database and password**, not another developer's.
-
-## 6. Give Django your password
-
-Back in PowerShell, enter the password you chose for `arca_app`:
-
-```powershell
-$dbPassword = Read-Host "MySQL password" -AsSecureString
-$env:MYSQL_PASSWORD = [System.Net.NetworkCredential]::new("", $dbPassword).Password
-```
-
-`-AsSecureString` hides your input; `$env:MYSQL_PASSWORD` supplies it to Django.
-
-Keep `os.environ["MYSQL_PASSWORD"]` in settings. Do not put your password in the code.
-
-The defaults are database `arca_dev`, user `arca_app`, host `127.0.0.1`, port `3306`.
-A `.env` file is not loaded automatically.
-
-## 7. Create tables
-
-The clone must include `accounts/migrations/0001_initial.py`.
-If it is missing, ask the model author to generate and commit it first.
+**Windows / PowerShell**
 
 ```powershell
 .\.venv\Scripts\python.exe manage.py check
-.\.venv\Scripts\python.exe manage.py migrate --plan
 .\.venv\Scripts\python.exe manage.py migrate
-```
-
-`check` validates settings; `--plan` previews changes; `migrate` applies them to your local database.
-Use the committed migrations. Do not run `makemigrations` just to set up your clone.
-
-## 8. Create a local admin (optional)
-
-If you want to use Django's admin page:
-
-```powershell
-.\.venv\Scripts\python.exe manage.py createsuperuser
-```
-
-Follow the username, email, and password prompts. `createsuperuser` creates an application administrator
-in your local database, not a MySQL account. Choose your own password; this login is not shared through Git.
-You only need to do this once per local database.
-
-## 9. Run Django
-
-```powershell
 .\.venv\Scripts\python.exe manage.py runserver 127.0.0.1:8000
 ```
 
-`runserver` starts the local development server.
-Open [127.0.0.1:8000](http://127.0.0.1:8000/). Stop with **Ctrl+C**.
-To manage users, open [127.0.0.1:8000/admin/](http://127.0.0.1:8000/admin/) and use your local admin login.
+Open [Django admin](http://127.0.0.1:8000/admin/) with a local application account.
+Keep MySQL local and credentials out of Git. Use committed migrations when
+setting up a clone; generate migrations when changing models.
 
-## Next time
+## Django apps
 
-Open PowerShell in the project folder, ensure MySQL is running, repeat Step 6, then run the server.
-Follow the Git workflow in Section 2 before working.
-After pulling updates, reinstall requirements if changed and apply any new migrations.
+| App         | Responsibility                                                                       |
+| ----------- | ------------------------------------------------------------------------------------ |
+| `accounts`  | Application users and authentication.                                                |
+| `files`     | Ownership, real file/folder paths, browsing, uploads, downloads and file operations. |
+| `versions`  | Linear history, xdelta3 reverse deltas and verified historical reconstruction.       |
+| `storage`   | Compression selection, redundant copies, verification and current-file recovery.     |
+| `quotas`    | Personal allocation and usage enforcement; planned.                                  |
+| `dashboard` | Whole-NAS summaries and separate system metrics; partially implemented.              |
 
-[Django docs](https://docs.djangoproject.com/en/6.1/) · [Migrations guide](https://docs.djangoproject.com/en/6.1/topics/migrations/)
+These are the six agreed custom apps. `config` is the Django project package.
+See [architecture](docs/architecture.md) for responsibilities and constraints.
+
+## Authentication API
+
+The backend integrates Django session authentication through Django REST
+framework with these existing routes:
+
+| Method | Endpoint | Behavior |
+| ------ | -------- | -------- |
+| `POST` | `/api/login/` | Authenticate with `username` and `password`; create a session. |
+| `POST` | `/api/logout/` | End the authenticated session. |
+| `GET` | `/api/me/` | Return the authenticated user's ID, username and email. |
+
+Keep the session cookie for subsequent requests. State-changing requests,
+including login and logout, require a valid CSRF cookie and token. Login rotates
+the token; subsequent requests must use the updated value.
+
+Frontend authentication and CSRF bootstrap integration, plus deployment
+validation, remain unfinished. The `/api/auth/*` paths in
+[API proposals](docs/api-proposals.md) are older proposals, not route aliases.
+
+## Dashboard API — work in progress
+
+The dashboard currently exposes two session-authenticated routes:
+
+| Method | Endpoint | Current behavior |
+| ------ | -------- | ---------------- |
+| `GET` | `/api/dashboard/` | Filesystem usage for configured primary and redundancy paths. |
+| `GET` | `/api/dashboard/system/` | CPU usage, memory usage and elapsed time since the monitoring module initialized. |
+
+Filesystem usage measures the containing filesystem, not each directory; paths on
+one filesystem can report identical capacity figures. Protection and compression
+statistics remain unimplemented and return `null` with `not_implemented` status.
+Personal quota reporting is unfinished. These routes do not establish production
+or frontend readiness.
+
+The views and routes live in the `dashboard` app; `accounts` owns authentication
+and account information. The six-app responsibility boundary above remains the
+agreed architecture.
+
+## Files development reference — agreed 2026-10-13
+
+This table remains the development baseline, including the recovery route
+approved on 2026-10-23. It does not claim every feature is finished or deployed.
+
+| Feature               | Operation                                                               | Method   | Agreed endpoint / input                           |
+| --------------------- | ----------------------------------------------------------------------- | -------- | ------------------------------------------------- |
+| Browsing              | List files in a folder                                                  | `GET`    | `/api/files/?folder_id={id}`                      |
+| Browsing              | List folders and move destinations                                      | `GET`    | `/api/folders/?parent_id={id}`                    |
+| Navigation            | Folder information and breadcrumbs                                      | `GET`    | `/api/folders/{id}/`                              |
+| Search/filter/sort    | Search names, filter unprotected files, sort results                    | `GET`    | Existing listing endpoints with query parameters  |
+| File details          | Metadata, uploader, version, SHA-256, compression and protection status | `GET`    | `/api/files/{id}/`                                |
+| Upload                | Upload a new file                                                       | `POST`   | `/api/files/`                                     |
+| Upload conflicts      | Keep Both, using an available suffixed name                             | `POST`   | `/api/files/` with `conflict_action=keep_both`    |
+| Upload conflicts      | Replace current content while preserving version history                | `PUT`    | `/api/files/{id}/content/`                        |
+| Download              | Download the current file                                               | `GET`    | `/api/files/{id}/download/`                       |
+| Download              | Download selected files as one ZIP                                      | `POST`   | `/api/files/download/` with a `file_ids` array    |
+| Rename                | Change the filename                                                     | `PATCH`  | `/api/files/{id}/` with `name`                    |
+| Move                  | Change the destination folder                                           | `PATCH`  | `/api/files/{id}/` with `folder_id`               |
+| Delete                | Delete the selected file                                                | `DELETE` | `/api/files/{id}/`                                |
+| Deleted-file recovery | Recover a deleted file; approved 2026-10-23                             | `POST`   | `/api/files/{id}/restore/`                        |
+| Folder creation       | Create a named folder                                                   | `POST`   | `/api/folders/`                                   |
+| Version history       | List current and historical versions                                    | `GET`    | `/api/files/{id}/versions/`                       |
+| Version history       | Download a selected historical version                                  | `GET`    | `/api/files/{id}/versions/{version_id}/download/` |
+
+- Filename search covers the signed-in user's files across their own folders.
+  Folder names are case-sensitive.
+- Upload completion, backup processing and successful verification are separate
+  stages. Pending verification counts as unprotected.
+- Deleted-file recovery uses the original folder/name and requires no JSON body;
+  session authentication and CSRF protection apply. A conflict preserves retained
+  contents. **One successful recovery per file lifetime is provisional and still
+  needs team confirmation.**
+- Cancel Upload effects, replacement preconditions, quota accounting, ZIP limits,
+  and retained-data policies still have open details. Additional routes need a
+  scope revision; historical rollback and a trash/purge API are not approved here.
+
+Design evidence and the 98-frame inventory are in [Files design](docs/files-design.md).
+`Main Page` in Arca NAS is the current design reference; the older
+`Bertrand - WIP` reviews are retained as historical evidence.
+
+## Arca infrastructure planning
+
+- Primary storage holds current files in a real directory tree. Secondary storage
+  holds redundant copies and compressed reverse deltas: latest v3 → v2 → v1.
+- Use Zstandard initially. Keep a compressed redundant copy only when strictly
+  smaller; otherwise keep an uncompressed copy. Verify original-byte SHA-256
+  before marking content protected. Version deltas remain Zstandard-compressed.
+- Four application users receive equal quarters of an allocatable budget; its
+  size and accounting basis remain open. Current files, history and retained
+  deleted files count toward quotas.
+- Public HTTPS access is core. SSH and MySQL stay private; the ingress route is
+  undecided. Operators prepare disks and mounts outside the Arca UI.
+
+These are agreed design constraints, not a completed deployment. See
+[architecture decisions](docs/architecture.md) and [deployment planning](docs/deployment.md).
+
+## Documentation
+
+| Guide                                  | Contents                                                            |
+| -------------------------------------- | ------------------------------------------------------------------- |
+| [Development](docs/development.md)     | Local setup, environment variables, MySQL and Git workflow.         |
+| [Files API](docs/files-api.md)         | Implemented request/response behavior and frontend integration notes. |
+| [Architecture](docs/architecture.md)   | Agreed storage model, app boundaries, versioning and quotas.        |
+| [Files design](docs/files-design.md)   | Historical UI reviews, frame links and unresolved design details.   |
+| [API proposals](docs/api-proposals.md) | Draft dashboard/account/quota routes, schemas and sample JSON.      |
+| [Deployment](docs/deployment.md)       | Public-access options, historical network evidence and open checks. |
+
+[AGENTS.md](AGENTS.md) records project constraints and the development workflow.
