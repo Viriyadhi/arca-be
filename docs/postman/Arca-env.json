@@ -1,0 +1,120 @@
+{
+  "name": "Arca Local",
+  "values": [
+    {
+      "key": "base_url",
+      "value": "http://127.0.0.1:8000",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "username",
+      "value": "asep",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "password",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "allow_mutations",
+      "value": "false",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "search_text",
+      "value": "notes",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "ordering",
+      "value": "-modified_at",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "upload_file_path",
+      "value": "samples/upload-v1.txt",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "replacement_file_path",
+      "value": "samples/upload-v2.txt",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "csrf_token",
+      "value": "",
+      "type": "secret",
+      "enabled": true
+    },
+    {
+      "key": "demo_root_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "documents_folder_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "file_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "version_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "download_file_ids",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "run_tag",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_folder_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_destination_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_file_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    },
+    {
+      "key": "test_keep_both_id",
+      "value": "",
+      "type": "default",
+      "enabled": true
+    }
+  ],
+  "_postman_variable_scope": "environment"
+}
