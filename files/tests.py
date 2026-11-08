@@ -186,7 +186,7 @@ class FilesApiTests(StorageTestCase):
         with self.assertRaises(ValidationError):
             create_folder(self.owner, "Work", upper)
         self.assertEqual(
-            self.client.get("/api/folders/", {"parent_id": upper.pk}).json()["folders"][
+            self.client.get("/api/folders/", {"folder_id": upper.pk}).json()["folders"][
                 0
             ]["id"],
             child.pk,

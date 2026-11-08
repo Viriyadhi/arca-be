@@ -1,6 +1,7 @@
 import json
 import logging
 import subprocess
+from collections.abc import Iterable
 from typing import cast
 
 import zstandard
@@ -24,6 +25,8 @@ from storage.capacity import is_storage_full
 from storage.services import get_file_protection, protect_file
 
 from .downloads import create_download_zip, open_file_for_download
+from .models import File
+from .responses import ResponsePaths
 from .services import (
     create_folder,
     delete_file,
@@ -43,6 +46,38 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
+def _file_listing_items(
+    files: Iterable[File],
+    paths: ResponsePaths,
+    *,
+    protection_filter: str = "all",
+) -> list[dict[str, object]]:
+    items: list[dict[str, object]] = []
+    for stored_file in files:
+        current_version_id = cast(
+            "int | None",
+            getattr(stored_file, "current_version_id", None),
+        )
+        protection = get_file_protection(stored_file, current_version_id)
+
+        if protection_filter == "unprotected" and protection["is_protected"]:
+            continue
+
+        items.append(
+            {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "path": paths.file_path(stored_file),
+                "size_bytes": stored_file.size_bytes,
+                "created_at": stored_file.created_at,
+                "updated_at": stored_file.updated_at,
+                "protection": protection,
+            }
+        )
+    return items
+
+
 @require_http_methods(["GET", "POST"])
 def folders_view(request):
     user = request.user
@@ -52,29 +87,47 @@ def folders_view(request):
             {"error": "Please sign in to view your folders."}, status=401
         )
 
-    requested_parent = request.GET.get("parent_id")
-    parent_id = None
-
     if request.method == "POST":
         return create_folder_response(request)
 
-    if requested_parent is not None:
-        try:
-            parent_id = int(requested_parent)
+    if "parent_id" in request.GET:
+        return JsonResponse(
+            {"error": "Use folder_id instead of parent_id to browse a folder."},
+            status=400,
+        )
 
-            if parent_id <= 0:
+    requested_folder = request.GET.get("folder_id")
+    folder_id = None
+
+    if requested_folder is not None:
+        try:
+            folder_id = int(requested_folder)
+
+            if folder_id <= 0:
                 raise ValueError
         except ValueError:
             return JsonResponse(
-                {"error": "Folder doesn't exist"},
+                {"error": "The folder ID must be a positive whole number."},
                 status=400,
             )
     try:
-        folders = list_folders(user, parent_id)
+        breadcrumbs = [
+            {"id": None, "name": "Home"},
+            *(get_folder_breadcrumbs(user, folder_id) if folder_id is not None else []),
+        ]
+        files = list_files(user, folder_id)
+        folders = list_folders(user, folder_id)
+        paths = ResponsePaths(user)
         folder_items = [
-            {"id": folder.pk, "name": folder.name, "parent_id": folder.parent_id}
+            {
+                "id": folder.pk,
+                "name": folder.name,
+                "parent_id": folder.parent_id,
+                "path": paths.folder_path(folder),
+            }
             for folder in folders
         ]
+        file_items = _file_listing_items(files, paths)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Forbidden Access"},
@@ -83,12 +136,14 @@ def folders_view(request):
 
     except ValidationError as error:
         return JsonResponse({"errors": error.message_dict}, status=404)
-    except DatabaseError:
-        logger.exception("The folder list could not be loaded.")
+    except (DatabaseError, ValueError):
+        logger.exception("The folder contents could not be loaded.")
         return JsonResponse(
-            {"error": "The folder list is temporarily unavailable."}, status=503
+            {"error": "The folder contents are temporarily unavailable."}, status=503
         )
-    return JsonResponse({"folders": folder_items})
+    return JsonResponse(
+        {"breadcrumbs": breadcrumbs, "folders": folder_items, "files": file_items}
+    )
 
 
 @require_GET
@@ -104,6 +159,7 @@ def folder_detail_view(request, folder_id):
     try:
         folder = get_folder(user, folder_id)
         breadcrumbs = get_folder_breadcrumbs(user, folder_id)
+        folder_path = ResponsePaths(user).folder_path(folder)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Forbidden access."},
@@ -127,6 +183,7 @@ def folder_detail_view(request, folder_id):
                 "id": folder.pk,
                 "name": folder.name,
                 "parent_id": folder.parent_id,
+                "path": folder_path,
                 "breadcrumbs": breadcrumbs,
             }
         }
@@ -220,6 +277,7 @@ def create_folder_response(request):
             name=folder_name,
             parent=parent_folder,
         )
+        folder_path = ResponsePaths(request.user).folder_path(folder)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access storage."},
@@ -244,6 +302,7 @@ def create_folder_response(request):
                 "id": folder.pk,
                 "name": folder.name,
                 "parent_id": folder.parent_id,
+                "path": folder_path,
             }
         },
         status=201,
@@ -316,6 +375,7 @@ def upload_file_response(request):
             folder=destination_folder,
             keep_both=conflict_action == "keep_both",
         )
+        file_path = ResponsePaths(request.user).file_path(stored_file)
 
     except PermissionDenied:
         return JsonResponse(
@@ -347,6 +407,7 @@ def upload_file_response(request):
                 "id": stored_file.pk,
                 "name": stored_file.name,
                 "folder_id": stored_file.folder_id,
+                "path": file_path,
                 "size_bytes": stored_file.size_bytes,
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,
@@ -399,6 +460,7 @@ def file_content_view(request, file_id):
             file_id=file_id,
             uploaded_file=replacements[0],
         )
+        file_path = ResponsePaths(user).file_path(stored_file)
 
     except PermissionDenied:
         return JsonResponse(
@@ -447,6 +509,7 @@ def file_content_view(request, file_id):
                 "id": stored_file.pk,
                 "name": stored_file.name,
                 "folder_id": stored_file.folder_id,
+                "path": file_path,
                 "size_bytes": stored_file.size_bytes,
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,
@@ -501,29 +564,10 @@ def files_view(request):
             search=search_text,
             ordering=ordering,
         )
-        file_items = []
-
-        for stored_file in files:
-            current_version_id = cast(
-                "int | None",
-                getattr(stored_file, "current_version_id", None),
-            )
-            protection = get_file_protection(stored_file, current_version_id)
-
-            if protection_filter == "unprotected" and protection["is_protected"]:
-                continue
-
-            file_items.append(
-                {
-                    "id": stored_file.pk,
-                    "name": stored_file.name,
-                    "folder_id": stored_file.folder_id,
-                    "size_bytes": stored_file.size_bytes,
-                    "created_at": stored_file.created_at,
-                    "updated_at": stored_file.updated_at,
-                    "protection": protection,
-                }
-            )
+        paths = ResponsePaths(user)
+        file_items = _file_listing_items(
+            files, paths, protection_filter=protection_filter
+        )
 
     except PermissionDenied:
         return JsonResponse(
@@ -563,6 +607,7 @@ def file_detail_view(request, file_id):
     try:
         stored_file, current_version = get_file_details(user, file_id)
         protection = get_file_protection(stored_file, current_version.pk)
+        file_path = ResponsePaths(user).file_path(stored_file)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access storage."},
@@ -588,6 +633,7 @@ def file_detail_view(request, file_id):
                 "id": stored_file.pk,
                 "name": stored_file.name,
                 "folder_id": stored_file.folder_id,
+                "path": file_path,
                 "size_bytes": stored_file.size_bytes,
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,
@@ -660,6 +706,7 @@ def update_file_response(request, file_id):
                 file_id=file_id,
                 folder_id=folder_id,
             )
+        file_path = ResponsePaths(request.user).file_path(stored_file)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access this file."},
@@ -692,6 +739,7 @@ def update_file_response(request, file_id):
                 "id": stored_file.pk,
                 "name": stored_file.name,
                 "folder_id": stored_file.folder_id,
+                "path": file_path,
                 "size_bytes": stored_file.size_bytes,
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,
@@ -751,6 +799,7 @@ def file_restore_view(request, file_id):
             owner=user,
             file_id=file_id,
         )
+        file_path = ResponsePaths(user).file_path(stored_file)
     except PermissionDenied:
         return JsonResponse(
             {"error": "Your account cannot access this file."},
@@ -787,6 +836,7 @@ def file_restore_view(request, file_id):
                 "id": stored_file.pk,
                 "name": stored_file.name,
                 "folder_id": stored_file.folder_id,
+                "path": file_path,
                 "size_bytes": stored_file.size_bytes,
                 "sha256": stored_file.sha256,
                 "created_at": stored_file.created_at,

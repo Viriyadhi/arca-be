@@ -36,7 +36,7 @@ page and account dialogs remain outside that review's scope.
 | Accounts | `POST /api/auth/login/`, `POST /api/auth/logout/`, `GET /api/auth/me/` | Authenticate and supply the account name shown in the header. Public signup is not required for the four-user deployment. Authentication mechanism remains to be agreed. |
 | Personal quota | `GET /api/me/quota/` | Return the equal fixed limit, used and remaining bytes, and current/history/deleted-retained usage breakdown. The exact accounting basis is still undecided. |
 | Dashboard | `GET /api/dashboard/` | Return whole-NAS protection coverage, compression savings, primary/secondary capacity, and integrity-check summary. Personal quota is shown separately. Any unprotected-file preview remains restricted to files the requester may access. |
-| Browsing | `GET /api/files/`, `GET /api/folders/`, `GET /api/folders/{id}/` | List/search authorized files and folders; supply folder children and breadcrumb metadata. Propose protection filtering, ordering by name/modified time, pagination, and counts needed for “5 of 128 files”. |
+| Browsing | `GET /api/files/`, `GET /api/folders/?folder_id={id}`, `GET /api/folders/{id}/` | List/search authorized files and folders; supply folder children and breadcrumb metadata. Propose protection filtering, ordering by name/modified time, pagination, and counts needed for “5 of 128 files”. |
 | File details | `GET /api/files/{id}/` | Supply the detail panel: name/type, user-relative location, byte size, modification time, uploader, current version, checksum, redundant-copy information, compression information, and verification/protection state. |
 | File/folder changes | `POST`, `PATCH`, `DELETE`, and content `PUT` (Files baseline agreed) | Upload files or create folders; rename or move using metadata fields; replace identified file content through versioning; delete with semantics still to be agreed. Keep primary filesystem and metadata consistent and restrict destinations to authorized storage roots. |
 | Downloads | `GET /api/files/{id}/download/`, `POST /api/files/download/` (agreed) | Download an authorized current file, or selected files as one ZIP. Updated 2026-10-12 from the live Download selection dialog; exact bulk request/response and archive-generation contracts remain proposed. |
@@ -434,3 +434,14 @@ quota accounting; collision/replacement, deletion, move and bulk-action behaviou
 Versions-page behaviour; and whether the bell represents any required notification
 feature. Allowing uploads when secondary storage is full versus requiring verified
 protection before success also remains an explicit product decision.
+
+Current browsing revision agreed 2026-11-08: `/api/folders/` returns immediate
+`folders` and `files` arrays plus top-level `breadcrumbs`, with optional
+`folder_id` and no recursion
+or `context` envelope. Legacy GET `parent_id` returns `400`; POST folder creation
+and metadata `parent_id` stay unchanged. `/api/files/` retains file-specific
+search/filter/sort behavior. Browse breadcrumbs start with Home (`id: null`),
+then ancestors through the current folder once each in order. Omit `folder_id`
+for Home. Folder Details retains nested breadcrumbs without synthetic Home.
+This settled contract supersedes older browsing
+suggestions above; other proposed response fields retain their proposal status.

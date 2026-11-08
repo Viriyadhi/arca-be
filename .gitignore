@@ -1,20 +1,23 @@
-# Local agent instructions
-
-
-# Project's Python virtual environment
 /.venv/
 
-# Generated Python bytecode (at any directory depth)
 __pycache__/
 *.py[cod]
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
 
-# Local SQLite database and its temporary files
 /db.sqlite3
 /db.sqlite3-journal
+/db.sqlite3-wal
 /db.sqlite3-wal2
 /db.sqlite3-shm
 
-# Local environment variables and secrets; keep example templates
 .env
 .env.*
 !.env.example
+
+/test-storage/
+
+/docs/postman/local/
+/docs/postman/newman/
+/newman/

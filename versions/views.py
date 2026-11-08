@@ -13,6 +13,7 @@ from django.db import DatabaseError, transaction
 from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_GET
 
+from files.responses import ResponsePaths
 from files.services import get_file, get_file_path, get_user_storage_root
 from storage.capacity import is_storage_full
 
@@ -33,6 +34,7 @@ def file_versions_view(request, file_id):
 
     try:
         stored_file = get_file(user, file_id)
+        file_path = ResponsePaths(user).file_path(stored_file)
         versions = list_file_versions(stored_file)
         version_items = []
 
@@ -65,7 +67,12 @@ def file_versions_view(request, file_id):
 
     return JsonResponse(
         {
-            "file": {"id": stored_file.pk, "name": stored_file.name},
+            "file": {
+                "id": stored_file.pk,
+                "name": stored_file.name,
+                "folder_id": stored_file.folder_id,
+                "path": file_path,
+            },
             "version_count": len(version_items),
             "versions": version_items,
         }
