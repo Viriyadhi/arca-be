@@ -847,7 +847,7 @@ features or routes.
 
 The agreed Files-page operations are:
 
-- `GET /api/files/?folder_id={id}`; `GET /api/folders/?parent_id={id}`;
+- `GET /api/files/?folder_id={id}`; `GET /api/folders/?folder_id={id}`;
   `GET /api/folders/{id}/` for browsing, destinations and breadcrumbs.
 - Search names, filter unprotected files and sort through existing listing
   endpoints with query parameters. Confirmed 2026-10-17: filename search covers
@@ -889,7 +889,7 @@ behavior before that confirmation. Keep approval status separate from whether
 the implementation is complete.
 
 - [ ] **Needs team confirmation:** one recovery per deleted file's lifetime;
-  development may proceed provisionally.
+      development may proceed provisionally.
 
 Confirmed 2026-10-23: the user approved `POST /api/files/{id}/restore/`
 for deleted-file recovery through the existing recovery service. The signed-in
@@ -911,6 +911,24 @@ historical download is not approved. Downloads must not repair or recreate
 missing primary content or update recovery/verification state. Preserve the
 core individual-file recovery service and the separately approved deleted-file
 restore route. Any new recovery trigger or endpoint requires a scope revision.
+
+Confirmed 2026-11-07, revised 2026-11-08: keep listing responses lean without
+a top-level `context` envelope. `GET /api/folders/` returns three top-level arrays:
+`breadcrumbs`, `folders` and `files`. Root breadcrumbs are exactly
+`[{"id": null, "name": "Home"}]`. With `?folder_id={id}`, reuse the existing
+breadcrumb service to append owned ancestors through the current folder exactly
+once, ordered root to current. Folder/file arrays contain only immediate contents.
+Keep the existing Folder Details response unchanged, including its nested
+breadcrumbs without the synthetic Home entry. Do not recursively include descendants. Reject
+legacy browsing `parent_id` with a clear HTTP 400 directing callers to `folder_id`.
+Keep `parent_id` for folder creation and folder metadata. Existing `/api/files/`
+behavior, including global filename search, sorting and protection filtering,
+remains available unchanged. Retain item metadata, user-relative `path` fields
+and existing IDs. Explain hierarchy with tree examples in documentation. The
+storage root is `/`, not a folder record with ID 1; `parent_id: null` means a
+folder is directly inside that root. Frontend browsing should use one combined
+request instead of separate folder/file listings. This revision adds no route,
+app, model or migration and does not authorize frontend or live data changes.
 
 Cancel Upload effects on already accepted files remain unresolved.
 Response schemas, replacement preconditions/failure handling,

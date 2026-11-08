@@ -94,14 +94,20 @@ agreed architecture.
 ## Files development reference — agreed 2026-10-13
 
 This table remains the development baseline, including the recovery route
-approved on 2026-10-23. It does not claim every feature is finished or deployed.
+approved on 2026-10-23 and the combined browsing revision agreed 2026-11-08.
+Browsing returns three top-level arrays: `breadcrumbs`, immediate `folders` and
+`files`, without recursion or a `context` envelope. Breadcrumbs start with
+`{"id": null, "name": "Home"}`, followed by ancestors through the selected folder
+once each. Home opens root by omitting `folder_id`. GET `parent_id` is rejected
+with `400`; POST folder creation and metadata retain `parent_id`. This does not
+claim every feature is finished or deployed.
 
 | Feature               | Operation                                                               | Method   | Agreed endpoint / input                           |
 | --------------------- | ----------------------------------------------------------------------- | -------- | ------------------------------------------------- |
-| Browsing              | List files in a folder                                                  | `GET`    | `/api/files/?folder_id={id}`                      |
-| Browsing              | List folders and move destinations                                      | `GET`    | `/api/folders/?parent_id={id}`                    |
+| Browsing              | List breadcrumbs, immediate folders and files; omit folder ID for root               | `GET`    | `/api/folders/?folder_id={id}`                    |
+| File listing         | File-specific listing, search, filtering and sorting                     | `GET`    | `/api/files/?folder_id={id}`                      |
 | Navigation            | Folder information and breadcrumbs                                      | `GET`    | `/api/folders/{id}/`                              |
-| Search/filter/sort    | Search names, filter unprotected files, sort results                    | `GET`    | Existing listing endpoints with query parameters  |
+| Search/filter/sort    | Search names, filter unprotected files, sort results                    | `GET`    | `/api/files/` with query parameters  |
 | File details          | Metadata, uploader, version, SHA-256, compression and protection status | `GET`    | `/api/files/{id}/`                                |
 | Upload                | Upload a new file                                                       | `POST`   | `/api/files/`                                     |
 | Upload conflicts      | Keep Both, using an available suffixed name                             | `POST`   | `/api/files/` with `conflict_action=keep_both`    |

@@ -2,6 +2,15 @@
 
 [Back to README](../README.md)
 
+Current contract note (agreed 2026-11-08): the historical review below records
+the original two-listing design. Current browsing uses `GET /api/folders/`
+with optional `folder_id`, returning top-level `breadcrumbs` and immediate
+`folders` and `files` together. Browse breadcrumbs begin with Home (`id: null`),
+then ancestors through the current folder once each. Omit `folder_id` for Home.
+Folder Details keeps its nested breadcrumbs without synthetic Home.
+Legacy GET `parent_id` returns `400`; POST and metadata `parent_id` are unchanged.
+See [Files API handoff](files-api.md) for the current contract and migration.
+
 **Current design reference:** `Main Page` (`0:1`) in
 [Arca NAS](https://www.figma.com/design/p9VjzB4P0mzoPm280nsFvP/Arca-NAS),
 identified as the latest page on 2026-10-20.

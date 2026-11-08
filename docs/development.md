@@ -51,6 +51,62 @@ New-Item -ItemType Directory -Force -Path "..\test-storage\primary", "..\test-st
 Server storage roots must point to operator-prepared storage. These test folders
 are local development defaults. A `.env` file is not loaded automatically.
 
+## Local demo data
+
+For an existing active local user, run this from the backend terminal with the
+normal MySQL environment configured:
+
+```bash
+.venv/bin/python manage.py seed_demo --username asep
+```
+
+The command only accepts local MySQL `arca_dev` with `DEBUG=True`, and existing
+storage roots under `../test-storage/`. It creates four sibling root folders
+(`Arca Demo`, `Documents`, `Reports` and `Examples`), plus
+`Documents/University/Semester One/Assignments` and eight small files, under
+1 MB of sample content. Four files have verified redundant copies, and
+`project-notes.txt` has three versions. The command uses the normal folder,
+upload, replacement and protection services. Documents contains three files
+and the University subfolder. Rerun this command to add the nested folders to
+an existing demo; existing files and folders are reused.
+
+Reruns skip existing filenames, including edited or deleted samples, without
+changing their content, history or protection. No accounts are created and no
+data is cleared. A failed run keeps completed work; already-created partial
+samples are also skipped on rerun rather than overwritten.
+
+The command prints the root browsing API path. `/api/folders/` returns
+`breadcrumbs`, immediate `folders` and active `files` at the user's storage root. `Arca Demo` is
+an ordinary folder inside that root. To open a child folder, pass its ID as
+`folder_id` to `/api/folders/` for breadcrumbs and both immediate arrays; there
+is no recursion. Breadcrumbs start with Home (`id: null`), followed by ancestors
+through the selected folder once each. Omit `folder_id` to open Home.
+`/api/files/` remains available for file-specific listing, search, filtering and
+sorting. Legacy GET `parent_id` is rejected; POST folder creation and metadata
+retain `parent_id`. `/api/folders/{id}/` keeps its details response and nested
+`folder.breadcrumbs`, which excludes synthetic Home.
+
+If you already seeded the older layout, where `Documents`, `Reports` and
+`Examples` sit inside `Arca Demo`, move those existing folders to root with:
+
+```bash
+.venv/bin/python manage.py flatten_demo_folders --username asep
+```
+
+Run this in the same local MySQL environment as `seed_demo`. It moves only
+those three demo folders that still sit inside `Arca Demo`, preserving their
+IDs, file contents, version history and redundant copies. It keeps `Arca Demo`
+and refuses a move if a destination already exists. It does not overwrite or
+reseed existing files. Refresh **Browse Root** in Postman afterwards to discover
+the folders in their new locations.
+
+## Postman API collection
+
+Import the collection and local environment from [Postman setup](postman/README.md).
+Requests are grouped by resource, with examples and session/CSRF handling.
+Folder creation and file-changing requests require explicit opt-in through
+`allow_mutations`. No password is included in the import files.
+
 ## Automated tests
 
 Run from the backend checkout after installing requirements and `xdelta3`:
@@ -101,7 +157,7 @@ integration work.
 Install these on Windows:
 
 - [Python 3.14, 64-bit](https://www.python.org/downloads/windows/)
-- [MySQL Community Server 8.4](https://dev.mysql.com/downloads/mysql/) — choose the Windows MSI installer.
+- [MySQL Community Server 8.4](https://dev.mysql.com/downloads/mysql/), choose the Windows MSI installer.
 
 Use MySQL Configurator to set a root password and configure a Windows service.
 Keep port **3306**, and leave **Open Windows Firewall ports for network access** unchecked.

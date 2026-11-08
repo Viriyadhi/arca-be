@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Implementation reference reviewed 2026-11-05. The README's agreed Files table
+Implementation reference updated 2026-11-08 for the agreed combined browsing contract. The README's agreed Files table
 still defines scope. This guide describes the current backend, not a completed
 frontend integration or deployment. Pending decisions are listed below.
 
@@ -42,7 +42,7 @@ listing folder ID or JSON `null` when moving a file.
 | Request | Input | Success |
 | --- | --- | --- |
 | `GET /api/files/` | Optional `folder_id`, `search`, `ordering`, `protection` query parameters | `200 {"files": [...]}` |
-| `GET /api/folders/` | Optional positive integer `parent_id` | `200 {"folders": [...]}` |
+| `GET /api/folders/` | Optional positive integer `folder_id`; omit for root | `200 {"breadcrumbs": [...], "folders": [...], "files": [...]}` |
 | `GET /api/folders/{id}/` | No body | `200 {"folder": {..., "breadcrumbs": [...]}}` |
 | `POST /api/folders/` | JSON `{"name": "Documents", "parent_id": null}`; parent ID optional | `201 {"folder": {...}}` |
 | `POST /api/files/` | Multipart: exactly one `file`; optional positive integer `folder_id`; optional `conflict_action=keep_both` | `201 {"file": {...}, "warning": null_or_text}` |
@@ -63,8 +63,11 @@ Deleted files do not block a new upload using the former name.
 
 ### Browse, search and sort
 
-- Without search, omitted `folder_id` lists root files; otherwise it lists that
-  folder's immediate files. Load its subfolders through `/api/folders/`.
+- Browse through `/api/folders/`: omit `folder_id` for root, or supply a folder
+  ID for its breadcrumbs, immediate folders and active files together. It does not recurse.
+- `/api/files/` remains available for file-specific listing, search, filtering
+  and sorting. Without search, omitted `folder_id` lists root files; otherwise
+  it lists that folder's immediate files.
 - A nonblank `search` matches filenames case-insensitively across all of the
   current user's active files, regardless of the displayed folder. It does not
   search file contents or folder names.
@@ -72,11 +75,74 @@ Deleted files do not block a new upload using the former name.
   Modification sorting uses the file's `updated_at`; ties use its ID.
 - `protection`: `all` (default) or `unprotected`. Pending, failed, missing,
   unavailable and stale-version backups count as unprotected.
-- Folder listings currently sort by name and have no search/filter parameters.
+- Combined browsing sorts folders and files by name. Use `/api/files/` for
+  file-specific search, ordering and protection filtering.
+- GET `/api/folders/` rejects legacy `parent_id` with `400` and an instruction
+  to use `folder_id`, even if both are present. Folder creation JSON and folder
+  metadata still use `parent_id`.
+
+### Folders and paths
+
+Root means the signed-in user's configured storage root, displayed as `/`.
+Omitting `folder_id` from `/api/folders/` lists its immediate folders and files;
+`parent_id: null` on a folder means it is directly inside that root. A folder
+named `Arca Demo` is an ordinary folder and does not represent the root.
+
+After running the updated local seeder, Documents contains both files and subfolders:
+
+```text
+Your storage root /
+├── Arca Demo
+├── Documents
+│   ├── meeting-notes.txt
+│   ├── project-notes.txt
+│   ├── reading-list.txt
+│   └── University
+│       └── Semester One
+│           └── Assignments
+├── Examples
+└── Reports
+```
+
+The seeder creates this folder structure, with three sample files directly in
+Documents. University contains Semester One, which contains Assignments. Those
+three nested folders start empty of files. Existing files are preserved on rerun.
+Each new folder uses its containing folder's ID as `parent_id`; use `null` to
+create it directly in the storage root.
+
+File and folder objects include a user-relative display `path`, such as
+`/Documents` or `/Documents/project-notes.txt`. These paths do not expose the
+server's configured disk paths. Existing IDs remain the identifiers used in
+requests.
+
+When a user opens a folder, request `/api/folders/?folder_id={id}` once for
+both its immediate subfolders and files. Frontends migrating from the former
+`/api/folders/?parent_id={id}` plus `/api/files/?folder_id={id}` pair should
+replace the two calls with this one call and rename the browsing query parameter
+to `folder_id`. Keep `/api/files/` for file-specific search/filter/sort controls.
+`/api/folders/{id}/` still returns metadata with nested `folder.breadcrumbs`,
+excluding synthetic Home, and no contents. Its response is unchanged.
+
+Combined browsing returns three top-level arrays:
+`{"breadcrumbs": [...], "folders": [...], "files": [...]}`, with no `context`
+envelope. An empty folder has empty `folders` and `files` arrays but retains its
+breadcrumbs. File entries have the same fields as `/api/files/`, which continues
+returning `{"files": [...]}`.
+The request chooses the folder; each item's `path` shows where it belongs.
+
+At root, `breadcrumbs` is exactly `[{"id": null, "name": "Home"}]`. In a
+selected folder, Home comes first, followed by every existing ancestor and the
+current folder once each, ordered from root to current. For Assignments in the
+tree above, display `Home > Documents > University > Semester One > Assignments`.
+Each entry contains only `id` and `name`. Use an entry's folder ID as `folder_id`
+to navigate; for Home's `null` ID, omit `folder_id`. A display path such as
+`/Documents/University` is readable metadata, not the navigation input.
+A nonblank filename search on `/api/files/` still covers the owner's active
+files across all folders, even when `folder_id` is supplied.
 
 ### Metadata
 
-File list entries contain `id`, `name`, `folder_id`, `size_bytes`, `created_at`,
+File list entries contain `id`, `name`, `folder_id`, `path`, `size_bytes`, `created_at`,
 `updated_at`, and `protection`. Detail adds `sha256`,
 `uploader: {id, username}`, and `current_version: {id, version_number, created_at}`.
 Mutation responses contain the basic file metadata, including SHA-256; refetch
@@ -100,6 +166,7 @@ This is an illustrative shape, not live data. Raw copies have a `null`
 compression algorithm. When unprotected, compression/savings fields are `null`.
 An empty verified raw file has a `null` ratio to avoid division by zero.
 
+The history response's `file` includes `id`, `name`, `folder_id` and `path`.
 History entries contain `id`, `version_number`, `previous_version_id`,
 `size_bytes`, `sha256`, `created_at`, and `is_current`, newest first. Historical
 downloads use the file's current name. Internal storage paths are not returned.
