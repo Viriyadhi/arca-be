@@ -15,6 +15,8 @@ from django.db import OperationalError, close_old_connections, connection
 from django.test import Client, skipUnlessDBFeature
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
+from quotas.models import Quota
+
 from storage.models import RedundantCopy
 from storage.services import get_redundant_copy_paths, protect_file
 from storage.test_utils import StorageTestCase
@@ -604,3 +606,33 @@ class FilesApiTests(StorageTestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda _: upload_together(), range(2)))
         self.assertEqual(set(results), {"same.txt", "same (1).txt"})
+
+    def setUp(self):
+        super().setUp()
+        Quota.objects.create(user=self.owner, quota_bytes=1_000_000)
+        Quota.objects.create(user=self.other, quota_bytes=1_000_000)
+
+    def test_quota_blocks_upload_and_replacement_without_changing_retained_file(self):
+        stored = self.upload("quota.txt", b"original")
+        Quota.objects.filter(user=self.owner).update(quota_bytes=10)
+
+        upload_response = self.client.post(
+            "/api/files/",
+            {"file": SimpleUploadedFile("extra.txt", b"new")},
+        )
+        self.assertEqual(upload_response.status_code, 400)
+        self.assertEqual(
+            upload_response.json(),
+            {"code": "quota_exceeded", "detail": "User quota exceeded."},
+        )
+
+        replace_response = self.replace(stored.pk, b"new")
+        self.assertEqual(replace_response.status_code, 400)
+        self.assertEqual(
+            replace_response.json(),
+            {"code": "quota_exceeded", "detail": "User quota exceeded."},
+        )
+
+        self.assertEqual(File.objects.filter(owner=self.owner).count(), 1)
+        self.assertEqual(FileVersion.objects.filter(file=stored).count(), 1)
+        self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"original")

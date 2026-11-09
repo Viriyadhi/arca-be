@@ -43,6 +43,24 @@ from .services import (
 logger = logging.getLogger(__name__)
 
 
+def _validation_error_response(error, status_code=400):
+    quota_errors = getattr(error, "error_list", [])
+    quota_exceeded = any(
+        getattr(item, "code", None) == "quota_exceeded" for item in quota_errors
+    )
+
+    if quota_exceeded:
+        return JsonResponse(
+            {
+                "code": "quota_exceeded",
+                "detail": "User quota exceeded.",
+            },
+            status=400,
+        )
+
+    return JsonResponse({"errors": error.messages}, status=status_code)
+
+
 @require_http_methods(["GET", "POST"])
 def folders_view(request):
     user = request.user
@@ -323,10 +341,7 @@ def upload_file_response(request):
             status=403,
         )
     except ValidationError as error:
-        return JsonResponse(
-            {"errors": error.messages},
-            status=400,
-        )
+        return _validation_error_response(error)
     except (DatabaseError, OSError) as error:
         logger.exception("Upload could not be saved to primary storage.")
 
@@ -414,10 +429,7 @@ def file_content_view(request, file_id):
         field_errors = getattr(error, "error_dict", {})
         status_code = 404 if "file_id" in field_errors else 400
 
-        return JsonResponse(
-            {"errors": error.messages},
-            status=status_code,
-        )
+        return _validation_error_response(error, status_code=status_code)
     except (
         DatabaseError,
         OSError,
