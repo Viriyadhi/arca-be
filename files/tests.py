@@ -15,6 +15,7 @@ from django.db import OperationalError, close_old_connections, connection
 from django.test import Client, skipUnlessDBFeature
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
+from quotas.models import Quota
 from storage.models import RedundantCopy
 from storage.services import get_redundant_copy_paths, protect_file
 from storage.test_utils import StorageTestCase
@@ -604,3 +605,153 @@ class FilesApiTests(StorageTestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(lambda _: upload_together(), range(2)))
         self.assertEqual(set(results), {"same.txt", "same (1).txt"})
+
+    def test_quota_blocks_upload_and_replacement_without_changing_retained_file(self):
+        stored = self.upload("quota.txt", b"original")
+        Quota.objects.filter(user=self.owner).update(quota_bytes=10)
+
+        upload_response = self.client.post(
+            "/api/files/",
+            {"file": SimpleUploadedFile("extra.txt", b"new")},
+        )
+        self.assertEqual(upload_response.status_code, 400)
+        self.assertEqual(
+            upload_response.json(),
+            {"code": "quota_exceeded", "detail": "User quota exceeded."},
+        )
+
+        replace_response = self.replace(stored.pk, b"new")
+        self.assertEqual(replace_response.status_code, 400)
+        self.assertEqual(
+            replace_response.json(),
+            {"code": "quota_exceeded", "detail": "User quota exceeded."},
+        )
+
+        self.assertEqual(File.objects.filter(owner=self.owner).count(), 1)
+        self.assertEqual(FileVersion.objects.filter(file=stored).count(), 1)
+        self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"original")
+
+    def test_missing_quota_returns_actionable_error_without_saving_upload(self):
+        Quota.objects.filter(user=self.owner).delete()
+        response = self.client.post(
+            "/api/files/", {"file": SimpleUploadedFile("missing-quota.txt", b"content")}
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["code"], "quota_not_configured")
+        self.assertFalse(File.objects.filter(owner=self.owner).exists())
+
+    def storage_bytes(self):
+        return {
+            path.relative_to(self.root): path.read_bytes()
+            for path in self.root.rglob("*")
+            if path.is_file()
+        }
+
+    def test_upload_at_exact_quota_then_reject_one_more_byte(self):
+        Quota.objects.filter(user=self.owner).update(quota_bytes=8)
+        response = self.client.post(
+            "/api/files/", {"file": SimpleUploadedFile("exact.txt", b"12345678")}
+        )
+        self.assertEqual(response.status_code, 201)
+        before = self.storage_bytes()
+        denied = self.client.post(
+            "/api/files/", {"file": SimpleUploadedFile("over.txt", b"x")}
+        )
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(denied.json()["code"], "quota_exceeded")
+        self.assertEqual(self.storage_bytes(), before)
+        self.assertEqual(File.objects.filter(owner=self.owner).count(), 1)
+        self.assertEqual(FileVersion.objects.filter(file__owner=self.owner).count(), 1)
+        self.assertEqual(
+            self.client.get("/api/me/quota/").json(),
+            {"limit_bytes": 8, "used_bytes": 8, "remaining_bytes": 0},
+        )
+
+    def test_replacement_at_exact_quota_preserves_history_on_later_denial(self):
+        stored = self.upload("exact.txt", b"original")
+        Quota.objects.filter(user=self.owner).update(quota_bytes=11)
+        self.assertEqual(self.replace(stored.pk, b"new").status_code, 200)
+        stored.refresh_from_db()
+        before = self.storage_bytes()
+        metadata = (stored.size_bytes, stored.sha256, stored.updated_at)
+        versions = list(FileVersion.objects.filter(file=stored).values())
+
+        denied = self.replace(stored.pk, b"x")
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(denied.json()["code"], "quota_exceeded")
+        stored.refresh_from_db()
+        self.assertEqual((stored.size_bytes, stored.sha256, stored.updated_at), metadata)
+        self.assertEqual(list(FileVersion.objects.filter(file=stored).values()), versions)
+        self.assertEqual(self.storage_bytes(), before)
+        self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"new")
+        oldest = FileVersion.objects.get(file=stored, version_number=1)
+        self.assertEqual(
+            self.read_download(self.client.get(
+                f"/api/files/{stored.pk}/versions/{oldest.pk}/download/"
+            )),
+            b"original",
+        )
+        self.assertEqual(self.client.get("/api/me/quota/").json()["used_bytes"], 11)
+
+    def test_missing_quota_replacement_keeps_original_and_history(self):
+        stored = self.upload("configured-before.txt", b"original")
+        Quota.objects.filter(user=self.owner).delete()
+        before = self.storage_bytes()
+        versions = list(FileVersion.objects.filter(file=stored).values())
+        denied = self.replace(stored.pk, b"new")
+        self.assertEqual(denied.status_code, 400)
+        self.assertEqual(denied.json()["code"], "quota_not_configured")
+        self.assertEqual(self.storage_bytes(), before)
+        self.assertEqual(list(FileVersion.objects.filter(file=stored).values()), versions)
+        stored.refresh_from_db()
+        self.assertEqual(stored.size_bytes, 8)
+        self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"original")
+
+    def test_delete_and_restore_do_not_release_or_double_count_retained_usage(self):
+        stored = self.upload("retained.txt", b"original")
+        self.assertEqual(self.replace(stored.pk, b"new").status_code, 200)
+        Quota.objects.filter(user=self.owner).update(quota_bytes=11)
+        for action in ("delete", "restore", "delete"):
+            with self.subTest(action=action):
+                if action == "delete":
+                    self.assertEqual(self.client.delete(f"/api/files/{stored.pk}/").status_code, 204)
+                else:
+                    self.assertEqual(self.client.post(f"/api/files/{stored.pk}/restore/").status_code, 200)
+                self.assertEqual(
+                    self.client.get("/api/me/quota/").json(),
+                    {"limit_bytes": 11, "used_bytes": 11, "remaining_bytes": 0},
+                )
+                denied = self.client.post(
+                    "/api/files/", {"file": SimpleUploadedFile("extra.txt", b"x")}
+                )
+                self.assertEqual(denied.status_code, 400)
+                self.assertEqual(denied.json()["code"], "quota_exceeded")
+        self.assertEqual(FileVersion.objects.filter(file=stored).count(), 2)
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_parallel_uploads_cannot_spend_the_same_remaining_quota(self):
+        Quota.objects.filter(user=self.owner).update(quota_bytes=8)
+        start = Barrier(2)
+        owner_id = self.owner.pk
+
+        def upload_together(index):
+            close_old_connections()
+            try:
+                owner = get_user_model().objects.get(pk=owner_id)
+                start.wait(timeout=10)
+                try:
+                    upload_file(owner, SimpleUploadedFile(f"parallel-{index}.txt", b"12345678"))
+                    return "saved"
+                except ValidationError as error:
+                    return error.code
+            finally:
+                close_old_connections()
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(upload_together, range(2)))
+        self.assertCountEqual(results, ["saved", "quota_exceeded"])
+        self.assertEqual(File.objects.filter(owner=self.owner).count(), 1)
+        self.assertEqual(FileVersion.objects.filter(file__owner=self.owner).count(), 1)
+        self.assertFalse(list(self.primary.rglob(".arca-upload-*")))
+        saved = File.objects.get(owner=self.owner)
+        self.assertEqual(get_file_path(self.owner, saved).read_bytes(), b"12345678")

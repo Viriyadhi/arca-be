@@ -249,9 +249,11 @@ and missing-file recoveries; SQLite skips those locking checks.
 - [x] Existing account session routes integrated with Files, including login
   CSRF protection, input validation and cross-app session tests.
 - [ ] Frontend integration and its CSRF-bootstrap/cookie flow.
-- [ ] Quota enforcement: agree the allocatable budget and byte-accounting basis,
-  then connect `quotas` to storage-changing operations. Current code checks
-  filesystem capacity, not a user's personal allowance.
+- [x] Quota checks integrated into uploads and replacements. A missing quota
+  returns `quota_not_configured`; exceeding it returns `quota_exceeded`.
+- [ ] Confirm the allocatable budget and byte-accounting basis. The incoming
+  implementation sums retained logical full-version sizes; it does not measure
+  compressed physical usage. See [local quota setup](DATABASE_SETUP.md#quota-setup).
 - [ ] **Needs team confirmation:** one successful deleted-file recovery per
   file lifetime; development remains provisional.
 - [ ] Cancel Upload effects on accepted files, ZIP limits and retained-data

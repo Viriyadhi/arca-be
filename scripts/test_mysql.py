@@ -94,6 +94,7 @@ def main() -> int:
                     "accounts",
                     "dashboard",
                     "files",
+                    "quotas",
                     "storage",
                     "versions",
                     "--settings=config.test_settings",

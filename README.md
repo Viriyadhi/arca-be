@@ -7,7 +7,7 @@ management, linear version history, and compression-aware redundant storage.
 and the core individual-file recovery service are implemented. Downloads do not
 automatically repair missing primary files. See the [Files API handoff](docs/files-api.md)
 for current behavior, tests, and open decisions. Account session APIs and partial
-dashboard storage/system reporting are integrated. Quotas, dashboard protection
+dashboard storage/system reporting are integrated. Final quota accounting/budget decisions, dashboard protection
 and compression summaries, frontend integration, and public HTTPS deployment
 remain unfinished.
 
@@ -47,7 +47,7 @@ setting up a clone; generate migrations when changing models.
 | `files`     | Ownership, real file/folder paths, browsing, uploads, downloads and file operations. |
 | `versions`  | Linear history, xdelta3 reverse deltas and verified historical reconstruction.       |
 | `storage`   | Compression selection, redundant copies, verification and current-file recovery.     |
-| `quotas`    | Personal allocation and usage enforcement; planned.                                  |
+| `quotas`    | Quota assignment, usage and upload/replacement enforcement; accounting provisional.                                  |
 | `dashboard` | Whole-NAS summaries and separate system metrics; partially implemented.              |
 
 These are the six agreed custom apps. `config` is the Django project package.
@@ -71,6 +71,11 @@ the token; subsequent requests must use the updated value.
 Frontend authentication and CSRF bootstrap integration, plus deployment
 validation, remain unfinished. The `/api/auth/*` paths in
 [API proposals](docs/api-proposals.md) are older proposals, not route aliases.
+
+Quota assignment, usage reporting at `GET /api/me/quota/`, and upload/replacement
+enforcement are integrated on this branch. Configure an explicit budget and assign
+local quotas before seeding or uploading; see [local quota setup](docs/DATABASE_SETUP.md#quota-setup).
+Final quota accounting and the deployment budget still need team confirmation.
 
 ## Dashboard API — work in progress
 
