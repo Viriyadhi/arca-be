@@ -49,7 +49,8 @@ New-Item -ItemType Directory -Force -Path "..\test-storage\primary", "..\test-st
 ```
 
 Server storage roots must point to operator-prepared storage. These test folders
-are local development defaults. A `.env` file is not loaded automatically.
+are local development defaults. Settings load a local `.env` through `python-dotenv`; exported environment
+variables take precedence. Never commit credentials.
 
 ## Local demo data
 
@@ -60,7 +61,8 @@ normal MySQL environment configured:
 .venv/bin/python manage.py seed_demo --username asep
 ```
 
-The command only accepts local MySQL `arca_dev` with `DEBUG=True`, and existing
+Assign the existing local user a quota before seeding; see
+[local quota setup](DATABASE_SETUP.md#quota-setup). The command only accepts local MySQL `arca_dev` with `DEBUG=True`, and existing
 storage roots under `../test-storage/`. It creates four sibling root folders
 (`Arca Demo`, `Documents`, `Reports` and `Examples`), plus
 `Documents/University/Semester One/Assignments` and eight small files, under
@@ -112,13 +114,13 @@ Folder creation and file-changing requests require explicit opt-in through
 Run from the backend checkout after installing requirements and `xdelta3`:
 
 ```bash
-.venv/bin/python -B manage.py test accounts dashboard files storage versions --settings=config.test_settings
+.venv/bin/python -B manage.py test accounts dashboard files storage versions quotas --settings=config.test_settings
 ```
 
 PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe -B manage.py test accounts dashboard files storage versions --settings=config.test_settings
+.\.venv\Scripts\python.exe -B manage.py test accounts dashboard files storage versions quotas --settings=config.test_settings
 ```
 
 The test settings use a temporary SQLite database without loading the normal
@@ -302,7 +304,8 @@ $env:MYSQL_PASSWORD = [System.Net.NetworkCredential]::new("", $dbPassword).Passw
 Keep `os.environ["MYSQL_PASSWORD"]` in settings. Do not put your password in the code.
 
 The defaults are database `arca_dev`, user `arca_app`, host `127.0.0.1`, port `3306`.
-A `.env` file is not loaded automatically.
+Settings load a local `.env` through `python-dotenv`; exported environment
+variables take precedence. Never commit credentials.
 
 ## 7. Create tables
 
