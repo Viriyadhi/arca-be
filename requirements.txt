@@ -2,6 +2,7 @@ asgiref==3.12.1
 Django==6.1.1
 mysqlclient==2.3.0
 sqlparse==0.6.0
+python-dotenv==1.2.4
 zstandard==0.25.0
 djangorestframework==3.18.3
 psutil==7.2.2

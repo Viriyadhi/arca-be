@@ -13,8 +13,17 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 import os
 from pathlib import Path
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# Total logical quota budget for the four application users. Configure this in
+# bytes; zero leaves quota assignment unconfigured and will be rejected by the
+# quota service.
+ALLOCATABLE_STORAGE_BYTES = int(os.environ.get("ALLOCATABLE_STORAGE_BYTES", "0"))
 
 PRIMARY_STORAGE_PATH = (
     Path(
@@ -71,6 +80,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
     "accounts.apps.AccountsConfig",
+    "quotas.apps.QuotasConfig",
     "rest_framework",
     "files.apps.FilesConfig",
     "versions.apps.VersionsConfig",

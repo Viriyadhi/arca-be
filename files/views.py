@@ -78,6 +78,20 @@ def _file_listing_items(
     return items
 
 
+def _validation_error_response(
+    error: ValidationError,
+    status_code: int = 400,
+) -> JsonResponse:
+    for item in getattr(error, "error_list", []):
+        if item.code in {"quota_exceeded", "quota_not_configured"}:
+            return JsonResponse(
+                {"code": item.code, "detail": item.messages[0]},
+                status=400,
+            )
+
+    return JsonResponse({"errors": error.messages}, status=status_code)
+
+
 @require_http_methods(["GET", "POST"])
 def folders_view(request):
     user = request.user
@@ -383,10 +397,7 @@ def upload_file_response(request):
             status=403,
         )
     except ValidationError as error:
-        return JsonResponse(
-            {"errors": error.messages},
-            status=400,
-        )
+        return _validation_error_response(error)
     except (DatabaseError, OSError) as error:
         logger.exception("Upload could not be saved to primary storage.")
 
@@ -476,10 +487,7 @@ def file_content_view(request, file_id):
         field_errors = getattr(error, "error_dict", {})
         status_code = 404 if "file_id" in field_errors else 400
 
-        return JsonResponse(
-            {"errors": error.messages},
-            status=status_code,
-        )
+        return _validation_error_response(error, status_code=status_code)
     except (
         DatabaseError,
         OSError,

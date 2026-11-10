@@ -21,6 +21,7 @@ from django.db.models import OuterRef, Q, QuerySet, Subquery
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from quotas.services import ensure_user_quota_available
 from storage.capacity import SpaceCheckedWriter, ensure_available_space
 from versions.models import FileVersion
 from versions.service import (
@@ -647,6 +648,8 @@ def upload_file(
                 keep_both=keep_both,
             )
 
+            ensure_user_quota_available(locked_owner, size_bytes)
+
             stored_file = File(
                 owner=locked_owner,
                 folder=folder,
@@ -788,6 +791,8 @@ def replace_file(
                 raise ValidationError(
                     {"file_id": "File not found in your storage."}
                 ) from None
+
+            ensure_user_quota_available(locked_owner, size_bytes)
 
             current_path = get_file_path(locked_owner, stored_file)
             working_directory = get_user_storage_root(locked_owner)

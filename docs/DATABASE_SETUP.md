@@ -1,0 +1,45 @@
+# Local database setup
+
+Use your own local MySQL database for development and frontend integration.
+Do not point these commands at the shared NAS or staging database.
+
+Follow [Development setup](development.md) for MySQL installation, creation of
+`arca_dev` and `arca_app`, committed migrations, storage directories and a local
+Django account. Install all dependencies with `pip install -r requirements.txt`.
+
+The merged settings load a local `.env` file through `python-dotenv`. Exported
+environment variables take precedence. Keep `.env` ignored and never share it.
+For local development, its database entries can be:
+
+```env
+MYSQL_HOST=127.0.0.1
+MYSQL_PORT=3306
+MYSQL_DATABASE=arca_dev
+MYSQL_USER=arca_app
+MYSQL_PASSWORD=YOUR_LOCAL_DATABASE_PASSWORD
+```
+
+Replace the placeholder locally. The MySQL password is separate from the Django
+login password. No shared-server address or shared password is required.
+
+## Quota setup
+
+Uploads and replacements now require an assigned quota. The default
+`ALLOCATABLE_STORAGE_BYTES=0` means no budget has been configured; it is not an
+unlimited allowance. Choose an explicit local test budget before assigning
+quotas, then run this only against your local database:
+
+```bash
+python manage.py assign_quotas
+```
+
+The command creates missing quotas using one quarter of that configured budget
+per user, for up to four existing users. Existing quotas are preserved, not reset.
+Run it before seeding files. Without a quota, writes return an actionable
+`quota_not_configured` error instead of silently bypassing enforcement.
+
+The incoming quota implementation sums retained `FileVersion.size_bytes`,
+including current versions and deleted-but-retained files. This is logical
+full-version byte accounting, not compressed disk usage. The team's final
+byte-accounting basis and allocatable budget still need confirmation; this merge
+does not ratify either choice.

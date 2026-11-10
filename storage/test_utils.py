@@ -39,6 +39,10 @@ class StorageTestCase(TransactionTestCase):
         self.addCleanup(overrides.disable)
         self.owner = get_user_model().objects.create_user(username="owner")
         self.other = get_user_model().objects.create_user(username="other")
+        from quotas.models import Quota
+
+        for user in (self.owner, self.other):
+            Quota.objects.create(user=user, quota_bytes=1_000_000)
         token = get_random_string(32)
         self.client = Client(enforce_csrf_checks=True, HTTP_X_CSRFTOKEN=token)
         self.client.cookies["csrftoken"] = token
