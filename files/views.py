@@ -30,6 +30,7 @@ from .responses import ResponsePaths
 from .services import (
     create_folder,
     delete_file,
+    delete_folder,
     get_file,
     get_file_details,
     get_folder,
@@ -37,9 +38,12 @@ from .services import (
     list_files,
     list_folders,
     move_file,
+    move_folder,
     rename_file,
+    rename_folder,
     replace_file,
     restore_file,
+    restore_folder,
     upload_file,
 )
 
@@ -160,7 +164,7 @@ def folders_view(request):
     )
 
 
-@require_GET
+@require_http_methods(["GET", "PATCH", "DELETE"])
 def folder_detail_view(request, folder_id):
     user = request.user
 
@@ -169,6 +173,11 @@ def folder_detail_view(request, folder_id):
             {"error": "Please sign to view this folder."},
             status=401,
         )
+
+    if request.method == "PATCH":
+        return update_folder_response(request, folder_id)
+    if request.method == "DELETE":
+        return folder_action_response(request, folder_id, delete_folder, deleted=True)
 
     try:
         folder = get_folder(user, folder_id)
@@ -202,6 +211,94 @@ def folder_detail_view(request, folder_id):
             }
         }
     )
+
+
+def folder_action_response(request, folder_id, action, *, deleted=False):
+    try:
+        folder = action(request.user, folder_id)
+        if deleted:
+            return HttpResponse(status=204)
+        folder_path = ResponsePaths(request.user).folder_path(folder)
+        breadcrumbs = get_folder_breadcrumbs(request.user, folder.pk)
+    except PermissionDenied:
+        return JsonResponse(
+            {"error": "Your account cannot access this folder."}, status=403
+        )
+    except ValidationError as error:
+        fields = getattr(error, "error_dict", {})
+        return JsonResponse(
+            {"errors": error.messages}, status=404 if "folder_id" in fields else 400
+        )
+    except FileNotFoundError:
+        return JsonResponse(
+            {"error": "The folder or destination is unavailable on storage."},
+            status=404,
+        )
+    except (DatabaseError, OSError) as error:
+        logger.exception("The folder operation could not complete on storage.")
+        return JsonResponse(
+            {"error": "The folder operation could not complete on storage."},
+            status=507 if is_storage_full(error) else 503,
+        )
+    return JsonResponse(
+        {
+            "folder": {
+                "id": folder.pk,
+                "name": folder.name,
+                "parent_id": folder.parent_id,
+                "path": folder_path,
+                "breadcrumbs": breadcrumbs,
+            }
+        }
+    )
+
+
+def update_folder_response(request, folder_id):
+    try:
+        changes = json.loads(request.body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse(
+            {"error": "Send the folder changes as valid JSON."}, status=400
+        )
+    if not isinstance(changes, dict) or set(changes) not in ({"name"}, {"parent_id"}):
+        return JsonResponse(
+            {"error": "Send either name to rename or parent_id to move."}, status=400
+        )
+    if "name" in changes:
+        name = changes["name"]
+        if not isinstance(name, str):
+            return JsonResponse(
+                {"error": "Enter the new folder name as text."}, status=400
+            )
+        return folder_action_response(
+            request,
+            folder_id,
+            lambda owner, item_id: rename_folder(owner, item_id, name),
+        )
+    parent_id = changes["parent_id"]
+    if parent_id is not None and (
+        isinstance(parent_id, bool) or not isinstance(parent_id, int) or parent_id <= 0
+    ):
+        return JsonResponse(
+            {
+                "error": "Use a positive whole number for parent_id, or null for your storage root."
+            },
+            status=400,
+        )
+    return folder_action_response(
+        request,
+        folder_id,
+        lambda owner, item_id: move_folder(owner, item_id, parent_id),
+    )
+
+
+@require_POST
+def folder_restore_view(request, folder_id):
+    if not request.user.is_authenticated:
+        return JsonResponse(
+            {"error": "Please sign in to restore this folder."}, status=401
+        )
+    return folder_action_response(request, folder_id, restore_folder)
 
 
 @require_GET
@@ -876,20 +973,27 @@ def selected_files_download_view(request):
             status=400,
         )
 
-    file_ids = download_details.get("file_ids")
+    file_ids = download_details.get("file_ids", [])
+    folder_ids = download_details.get("folder_ids", [])
 
-    if not isinstance(file_ids, list) or not file_ids:
+    if (
+        not isinstance(file_ids, list)
+        or not isinstance(folder_ids, list)
+        or not (file_ids or folder_ids)
+    ):
         return JsonResponse(
-            {"error": "Choose at least one file using a file_ids array."},
+            {
+                "error": "Choose at least one file or folder using file_ids or folder_ids arrays."
+            },
             status=400,
         )
 
     if any(
         isinstance(file_id, bool) or not isinstance(file_id, int) or file_id <= 0
-        for file_id in file_ids
+        for file_id in [*file_ids, *folder_ids]
     ):
         return JsonResponse(
-            {"error": "Each file ID must be a positive whole number."},
+            {"error": "Each file or folder ID must be a positive whole number."},
             status=400,
         )
 
@@ -897,6 +1001,7 @@ def selected_files_download_view(request):
         archive_file = create_download_zip(
             owner=request.user,
             file_ids=file_ids,
+            folder_ids=folder_ids,
         )
     except PermissionDenied:
         return JsonResponse(
@@ -905,7 +1010,9 @@ def selected_files_download_view(request):
         )
     except ValidationError as error:
         field_errors = getattr(error, "error_dict", {})
-        status_code = 404 if "file_id" in field_errors else 400
+        status_code = (
+            404 if "file_id" in field_errors or "folder_id" in field_errors else 400
+        )
 
         return JsonResponse(
             {"errors": error.messages},

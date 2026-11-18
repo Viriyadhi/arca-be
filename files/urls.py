@@ -9,6 +9,7 @@ from .views import (
     file_restore_view,
     files_view,
     folder_detail_view,
+    folder_restore_view,
     folders_view,
     selected_files_download_view,
 )
@@ -18,6 +19,9 @@ app_name = "files"
 urlpatterns = [
     path("folders/", folders_view, name="folder-list"),
     path("folders/<int:folder_id>/", folder_detail_view, name="folder-detail"),
+    path(
+        "folders/<int:folder_id>/restore/", folder_restore_view, name="folder-restore"
+    ),
     path("files/", files_view, name="file-list"),
     path(
         "files/<int:file_id>/",
