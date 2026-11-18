@@ -1,6 +1,6 @@
 # Arca API in Postman
 
-Implementation reference updated on 2026-11-08. This collection covers the
+Implementation reference updated on 2026-11-12. This collection covers the
 implemented account, folder, file, version and dashboard endpoints. It adds no
 backend routes. Quotas and complete dashboard summaries remain unfinished.
 
@@ -16,7 +16,7 @@ postman/
     └── upload-v2.txt
 ```
 
-The collection contains 27 requests in seven folders, with descriptions, request
+The collection contains 33 requests in seven folders, with descriptions, request
 bodies, sample responses and response checks. The saved examples use fictional
 demo data. The environment leaves the password and CSRF token empty, and the
 upload samples contain fictional demonstration text.
@@ -34,8 +34,9 @@ upload samples contain fictional demonstration text.
 6. Send **Login**, then open **Account** and send **Account Details**.
 
 Postman has a separate cookie jar from your browser. Signing into Django admin
-in the browser does not sign Postman in. The helper `GET /admin/login/` obtains
-the existing CSRF cookie; it is not a new authentication API. Login creates the
+in the browser does not sign Postman in. Anonymous `GET /api/csrf/` obtains
+the CSRF cookie and returns `{"message": "CSRF cookie ready."}` without
+creating an authenticated session. The existing admin login page remains available. Login creates the
 session and rotates the CSRF cookie. Collection scripts capture the new token
 from `Set-Cookie` and send it as `X-CSRFToken` on unsafe requests. Keep cookies
 enabled. The JSON login script escapes special characters in credentials.
@@ -50,16 +51,16 @@ that extra agent selection. See [Postman's agent documentation](https://learning
 | --- | --- |
 | Auth | CSRF bootstrap and login; resets client-side workflow IDs. |
 | Account | Current user identity. |
-| Folders | Browse Root, Browse Folder, folder details and folder creation. |
+| Folders | Browse Root, Browse Folder, folder details, creation, rename, move, recoverable delete and group restore. |
 | Files | Listings, search, sorting, protection, details, downloads, uploads, replacement, rename, move, delete and restore. |
 | Versions | History listing and historical download. |
 | Dashboard | Partial storage summary and system metrics. |
 | Session | Logout ends the Postman session; run last. |
 
 For a full Collection Runner run, keep this order. With `allow_mutations=false`
-(the default), the two folder-creation requests and eight file-changing requests
+(the default), the seven folder-changing requests and eight file-changing requests
 are skipped. Their individual pre-request scripts enforce this setting.
-The remaining 17 requests sign in, browse/download data, read metrics and sign out. Logout ends
+The remaining 18 requests sign in, browse/download data, read metrics and sign out. Logout ends
 the session, so sign in again before sending more authenticated requests.
 
 Browsing assumes you ran `seed_demo --username asep` successfully. **Browse
@@ -72,8 +73,8 @@ workflow retains separate `test_*` IDs, so browsing does not select mutation tar
 Use **View documentation** on the collection to read the descriptions and saved
 examples together. JSON response examples show sample data, not live data.
 Every saved example uses Postman's JSON preview. Downloads actually return file
-bytes, the CSRF helper returns HTML, and a successful delete returns an empty
-`204` body. Their saved examples therefore contain a documentation summary
+bytes, the CSRF helper returns JSON, and a successful delete returns an empty
+`204` body. Binary downloads and empty deletes have saved documentation summaries
 marked `documentation_only: true`, with the response status and content type.
 Use these summaries to understand the response; do not expect the server to
 return that JSON.
@@ -85,7 +86,7 @@ return that JSON.
 | `base_url` | Local Django origin, without a trailing slash. |
 | `username`, `password` | Existing application credentials. Password is blank in the import. |
 | `csrf_token` | Captured automatically; private runtime value. |
-| `allow_mutations` | String `false` by default. Set to `true` to enable folder creation and file-changing requests. |
+| `allow_mutations` | String `false` by default. Set to `true` to enable folder and file mutation requests. |
 | `search_text` | Filename search, initially `notes`. |
 | `ordering` | Initially `-modified_at`; also accepts `modified_at`, `name`, `-name`. |
 | `upload_file_path` | Relative path `samples/upload-v1.txt`. |
@@ -105,13 +106,14 @@ handling differs. See [Postman's working-directory guide](https://learning.postm
 
 Set `allow_mutations=true` only when you want to create test data, then run the
 whole collection in order. Folders creates a `Postman API <run_tag>` folder and
-destination subfolder. Files uploads two sample files. Its rename includes the
+destination subfolder. The destination is renamed, moved to Home and back, then
+deleted and restored while empty. Files uploads two sample files. Its rename includes the
 run tag so repeated full runs avoid root filename conflicts. It uses separate
 `test_*` variables rather than the seeded `file_id`.
 
 The workflow replaces, renames and moves the first new file, then deletes and
-restores it. It leaves the created data in your account. No folder-delete or
-purge endpoint exists, so there is no automatic cleanup. Start again at bootstrap
+restores it. It leaves the created data in your account. Folder deletion is recoverable; no
+purge endpoint or automatic cleanup is provided. Start again at bootstrap
 for another full run. Repeating individual write requests can cause conflicts
 or consume the provisional once-per-file restore allowance. Leave
 `allow_mutations=false` when inspecting data you want to preserve.
@@ -132,12 +134,16 @@ JSON `null`.
 
 | Method | Path | Input / response |
 | --- | --- | --- |
+| GET | `/api/csrf/` | Anonymous; `200 {message: "CSRF cookie ready."}` plus CSRF cookie, no authenticated session. |
 | POST | `/api/login/` | Username/password JSON or form; `200` success message and session cookie. |
 | POST | `/api/logout/` | No body; `200` success message. |
 | GET | `/api/me/` | `200`: id, username, email. |
 | GET | `/api/folders/` | Optional `folder_id`; `200 {breadcrumbs: [...], folders: [...], files: [...]}`. Legacy GET `parent_id` returns `400`. |
 | POST | `/api/folders/` | `{name, parent_id?}`; `201 {folder: {...}}`. |
 | GET | `/api/folders/{id}/` | `200 {folder: {..., breadcrumbs: [...]}}`. |
+| PATCH | `/api/folders/{id}/` | Exactly `{name}` or `{parent_id}`; null means Home; `200` folder detail shape. |
+| DELETE | `/api/folders/{id}/` | Recoverable active subtree deletion; `204`, empty response. |
+| POST | `/api/folders/{id}/restore/` | Group root, no body; `200` folder detail shape. |
 | GET | `/api/files/` | Optional `folder_id`, `search`, `ordering`, `protection`; `200 {files: [...]}`. |
 | POST | `/api/files/` | Multipart `file`, optional `folder_id`, optional `conflict_action=keep_both`; `201 {file, warning}`. |
 | GET | `/api/files/{id}/` | `200 {file: {...}}` with uploader, checksum, version and protection. |
@@ -145,7 +151,7 @@ JSON `null`.
 | DELETE | `/api/files/{id}/` | No body; `204`, empty response. |
 | PUT | `/api/files/{id}/content/` | Multipart replacement `file`; `200 {file, warning}`. |
 | GET | `/api/files/{id}/download/` | Binary current-file attachment. |
-| POST | `/api/files/download/` | `{file_ids: [id, ...]}`; ZIP attachment. |
+| POST | `/api/files/download/` | Optional `file_ids` and/or `folder_ids` arrays, at least one selected item; recursive ZIP attachment with empty directories. |
 | POST | `/api/files/{id}/restore/` | No body; `200 {file: {...}}`. |
 | GET | `/api/files/{id}/versions/` | `200 {file, version_count, versions: [...]}`, newest first. |
 | GET | `/api/files/{id}/versions/{version_id}/download/` | Reconstructed attachment; version row ID, not version number. |
@@ -261,3 +267,25 @@ The normal application database and staging were not used. Both default browsing
 and opt-in writes were run, including repeated full write runs. This validates
 the request scripts and current API flows; it does not claim frontend,
 production deployment or MySQL concurrency validation for this collection.
+
+## Folder operations
+
+Rename and move preserve IDs, descendant relationships, history/copy paths and
+quota usage. Use `parent_id: null` for Home. Requests accept exactly one of
+`name` and `parent_id`; combining them is rejected. Case-sensitive name conflicts
+and self/descendant moves return `400`. Other users' IDs return `404`.
+
+**Download Selected Files And Folder** uses the existing ZIP endpoint. It
+recursively includes active owned files and empty directories, keeps paths
+relative to Home, and deduplicates overlapping selections. Deleted contents,
+history, backup copies and untracked files are excluded. Missing source bytes
+fail the whole preparation without automatic recovery.
+
+Folder delete retains the active subtree as a recovery group. Only the group
+root can restore it, at the original parent/name, with all-or-nothing validation.
+Previously deleted files and subfolder groups remain deleted. Individual-file
+restore cannot bypass a group or hidden parent. Group restore consumes each
+included file's one-successful-restore allowance; deleting a folder containing an
+active file that already used that allowance is rejected. Retained quota usage
+is unchanged. The runner demonstrates this on the newly created empty
+destination; it does not delete seeded folders.

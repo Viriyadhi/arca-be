@@ -912,6 +912,34 @@ missing primary content or update recovery/verification state. Preserve the
 core individual-file recovery service and the separately approved deleted-file
 restore route. Any new recovery trigger or endpoint requires a scope revision.
 
+Confirmed 2026-11-12: extend folder management with `PATCH /api/folders/{id}/`
+accepting exactly one of `name` or `parent_id` (`null` moves to root), preserving
+IDs, descendants, history and redundant-copy identity. Reject collisions and
+self/descendant moves. Extend the existing `POST /api/files/download/` to accept
+`file_ids` and/or `folder_ids`: one ZIP, recursive active owned contents, empty
+directories preserved, overlapping selections deduplicated, no deleted/history/
+redundancy or untracked disk contents, and no automatic recovery.
+
+Confirmed 2026-11-12: recoverable folder-tree deletion is approved through
+`DELETE /api/folders/{id}/`, with `POST /api/folders/{id}/restore/` restoring the
+exact deletion group at its original location as a unit. Previously deleted
+items remain deleted. Preserve IDs, bytes, history, redundant copies and retained
+quota usage. Naming conflicts block restore without partial changes. Reject
+folder deletion if an included active file has already been restored once;
+successful group restore consumes the existing one-restore allowance for each
+included file. This folder restriction is approved under the still-provisional
+one-restore-per-file rule. Deletion-group metadata and the required migration
+are authorized. No trash listing, purge, retention policy or historical-version
+rollback is added. Existing individual-file restore does not implicitly restore
+deleted ancestor folders or bypass folder-group recovery.
+
+Confirmed 2026-11-12: add anonymous `GET /api/csrf/` using Django's existing CSRF
+cookie utilities, returning HTTP 200 with `{"message": "CSRF cookie ready."}`.
+It must not create an authenticated session. Keep admin routes, login token
+rotation, and CSRF enforcement. Frontend/Postman bootstrap should use this API
+instead of depending on `/admin/login/`. Cross-origin configuration remains a
+separate integration decision.
+
 Confirmed 2026-11-07, revised 2026-11-08: keep listing responses lean without
 a top-level `context` envelope. `GET /api/folders/` returns three top-level arrays:
 `breadcrumbs`, `folders` and `files`. Root breadcrumbs are exactly

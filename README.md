@@ -60,6 +60,7 @@ framework with these existing routes:
 
 | Method | Endpoint | Behavior |
 | ------ | -------- | -------- |
+| `GET` | `/api/csrf/` | Set the CSRF cookie without creating an authenticated session. |
 | `POST` | `/api/login/` | Authenticate with `username` and `password`; create a session. |
 | `POST` | `/api/logout/` | End the authenticated session. |
 | `GET` | `/api/me/` | Return the authenticated user's ID, username and email. |
@@ -68,8 +69,8 @@ Keep the session cookie for subsequent requests. State-changing requests,
 including login and logout, require a valid CSRF cookie and token. Login rotates
 the token; subsequent requests must use the updated value.
 
-Frontend authentication and CSRF bootstrap integration, plus deployment
-validation, remain unfinished. The `/api/auth/*` paths in
+The API CSRF bootstrap is available; frontend session/cookie integration and
+deployment validation remain unfinished. The `/api/auth/*` paths in
 [API proposals](docs/api-proposals.md) are older proposals, not route aliases.
 
 Quota assignment, usage reporting at `GET /api/me/quota/`, and upload/replacement
@@ -99,7 +100,8 @@ agreed architecture.
 ## Files development reference — agreed 2026-10-13
 
 This table remains the development baseline, including the recovery route
-approved on 2026-10-23 and the combined browsing revision agreed 2026-11-08.
+approved on 2026-10-23, combined browsing agreed 2026-11-08, and folder
+management/recoverable subtree deletion agreed 2026-11-12.
 Browsing returns three top-level arrays: `breadcrumbs`, immediate `folders` and
 `files`, without recursion or a `context` envelope. Breadcrumbs start with
 `{"id": null, "name": "Home"}`, followed by ancestors through the selected folder
@@ -118,12 +120,15 @@ claim every feature is finished or deployed.
 | Upload conflicts      | Keep Both, using an available suffixed name                             | `POST`   | `/api/files/` with `conflict_action=keep_both`    |
 | Upload conflicts      | Replace current content while preserving version history                | `PUT`    | `/api/files/{id}/content/`                        |
 | Download              | Download the current file                                               | `GET`    | `/api/files/{id}/download/`                       |
-| Download              | Download selected files as one ZIP                                      | `POST`   | `/api/files/download/` with a `file_ids` array    |
+| Download              | Download selected files/folders as one recursive ZIP                                      | `POST`   | `/api/files/download/` with `file_ids` and/or `folder_ids`    |
 | Rename                | Change the filename                                                     | `PATCH`  | `/api/files/{id}/` with `name`                    |
 | Move                  | Change the destination folder                                           | `PATCH`  | `/api/files/{id}/` with `folder_id`               |
 | Delete                | Delete the selected file                                                | `DELETE` | `/api/files/{id}/`                                |
 | Deleted-file recovery | Recover a deleted file; approved 2026-10-23                             | `POST`   | `/api/files/{id}/restore/`                        |
 | Folder creation       | Create a named folder                                                   | `POST`   | `/api/folders/`                                   |
+| Folder rename/move    | Exactly one name or parent; null parent moves to Home                   | `PATCH` | `/api/folders/{id}/` with `name` or `parent_id` |
+| Folder delete         | Recoverably delete the active subtree                                  | `DELETE` | `/api/folders/{id}/` |
+| Folder recovery       | Restore the deletion-group root at its original parent/name             | `POST` | `/api/folders/{id}/restore/` |
 | Version history       | List current and historical versions                                    | `GET`    | `/api/files/{id}/versions/`                       |
 | Version history       | Download a selected historical version                                  | `GET`    | `/api/files/{id}/versions/{version_id}/download/` |
 
@@ -135,6 +140,10 @@ claim every feature is finished or deployed.
   session authentication and CSRF protection apply. A conflict preserves retained
   contents. **One successful recovery per file lifetime is provisional and still
   needs team confirmation.**
+- Folder recovery is all-or-nothing, leaves earlier deletions deleted, and
+  consumes included files' recovery allowance. Folder deletion rejects active
+  files whose allowance is already consumed. IDs, history, copies and retained
+  quota usage stay unchanged. See [API details](docs/files-api.md).
 - Cancel Upload effects, replacement preconditions, quota accounting, ZIP limits,
   and retained-data policies still have open details. Additional routes need a
   scope revision; historical rollback and a trash/purge API are not approved here.
