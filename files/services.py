@@ -396,6 +396,40 @@ def get_deleted_folder_path(
     return retained_path
 
 
+def _get_current_file_storage_path(owner: AbstractBaseUser, stored_file: File) -> Path:
+    if stored_file.deleted_at is None:
+        return get_file_path(owner, stored_file)
+    if stored_file.deleted_with_id is None:
+        return get_deleted_file_path(owner, stored_file)
+
+    root = cast(Folder, stored_file.deleted_with)
+    if root.deleted_at is None or root.deleted_with_id != root.pk:
+        raise ValidationError("The file's deletion group is invalid.")
+    containing_folder = cast(Folder | None, stored_file.folder)
+    if containing_folder is None:
+        raise ValidationError("The file's deletion group is invalid.")
+    original_root = get_folder_path(owner, root, include_deleted=True)
+    original_parent = get_folder_path(owner, containing_folder, include_deleted=True)
+    try:
+        relative_parent = original_parent.relative_to(original_root)
+    except ValueError:
+        raise ValidationError("The file's deletion group is invalid.") from None
+
+    name = cast(str, stored_file.name)
+    if (
+        not name.strip()
+        or name in {".", ".."}
+        or any(character in name for character in ("/", "\\", "\x00"))
+    ):
+        raise ValidationError("The stored file name is invalid.")
+    retained_path = get_deleted_folder_path(owner, root)
+    for component in (*relative_parent.parts, name):
+        retained_path /= component
+        if retained_path.is_symlink():
+            raise ValidationError("Retained file paths cannot contain symbolic links.")
+    return retained_path
+
+
 def _restore_directory_after_failure(
     owner: AbstractBaseUser,
     folder_id: int,
@@ -1146,10 +1180,7 @@ def _cleanup_file_replacement(
 
         if file_replaced and not replacement_saved:
             current_file = File.objects.get(pk=file_id, owner_id=owner.pk)
-            if current_file.deleted_at is None:
-                current_path = get_file_path(owner, current_file)
-            else:
-                current_path = get_deleted_file_path(owner, current_file)
+            current_path = _get_current_file_storage_path(owner, current_file)
 
             try:
                 current_stat = current_path.lstat()
@@ -1615,25 +1646,21 @@ def _cleanup_file_deletion(
         if current_file is None:
             return
 
-        if current_file.deleted_at is None:
-            path_to_keep = get_file_path(owner, current_file)
-            path_to_remove = deleted_path
-        else:
-            path_to_keep = deleted_path
-            path_to_remove = original_path
-
+        path_to_keep = _get_current_file_storage_path(owner, current_file)
         original_identity = (source_stat.st_dev, source_stat.st_ino)
-
-        for path in (path_to_keep, path_to_remove):
+        kept_stat = path_to_keep.lstat()
+        if (kept_stat.st_dev, kept_stat.st_ino) != original_identity:
+            return
+        for path in (original_path, deleted_path):
+            if path == path_to_keep:
+                continue
             try:
                 file_info = path.lstat()
             except FileNotFoundError:
-                return
+                continue
 
-            if (file_info.st_dev, file_info.st_ino) != original_identity:
-                return
-
-        path_to_remove.unlink()
+            if (file_info.st_dev, file_info.st_ino) == original_identity:
+                path.unlink()
 
 
 def delete_file(
