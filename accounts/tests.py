@@ -1,6 +1,7 @@
 # unittest initializes fixtures in setUp, rather than __init__.
 # pyright: reportUninitializedInstanceVariable=false
 
+import base64
 import json
 from typing import Any
 
@@ -134,6 +135,59 @@ from storage.test_utils import StorageTestCase
 
 
 class AccountFilesIntegrationTests(StorageTestCase):
+    def test_password_authorization_does_not_replace_a_session(self):
+        self.owner.set_password("integration-test-password")
+        self.owner.save(update_fields=["password"])
+        credentials = base64.b64encode(
+            f"{self.owner.username}:integration-test-password".encode()
+        ).decode()
+        browser: Any = Client(enforce_csrf_checks=True)
+        headers = {"HTTP_AUTHORIZATION": f"Basic {credentials}"}
+
+        for path in (
+            "/api/me/",
+            "/api/me/quota/",
+            "/api/dashboard/",
+            "/api/dashboard/system/",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(browser.get(path, **headers).status_code, 403)
+        self.assertEqual(browser.post("/api/logout/", **headers).status_code, 403)
+        self.assertNotIn("sessionid", browser.cookies)
+
+    def test_upload_requires_the_csrf_token_rotated_by_api_login(self):
+        self.owner.set_password("integration-test-password")
+        self.owner.save(update_fields=["password"])
+        browser: Any = Client(enforce_csrf_checks=True)
+        self.assertEqual(browser.get("/api/csrf/").status_code, 200)
+        before = browser.cookies["csrftoken"].value
+        response = browser.post(
+            "/api/login/",
+            {"username": self.owner.username, "password": "integration-test-password"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=before,
+        )
+        self.assertEqual(response.status_code, 200)
+        after = browser.cookies["csrftoken"].value
+        self.assertNotEqual(before, after)
+
+        for token in (None, before):
+            headers = {"HTTP_X_CSRFTOKEN": token} if token else {}
+            response = browser.post(
+                "/api/files/",
+                {"file": SimpleUploadedFile("csrf.txt", b"owned content")},
+                **headers,
+            )
+            self.assertEqual(response.status_code, 403)
+            self.assertEqual(browser.get("/api/files/").json()["files"], [])
+
+        response = browser.post(
+            "/api/files/",
+            {"file": SimpleUploadedFile("csrf.txt", b"owned content")},
+            HTTP_X_CSRFTOKEN=after,
+        )
+        self.assertEqual(response.status_code, 201)
+
     def test_session_flows_across_account_files_and_dashboard(self):
         self.owner.set_password("integration-test-password")
         self.owner.save(update_fields=["password"])
