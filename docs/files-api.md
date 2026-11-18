@@ -2,7 +2,7 @@
 
 [Back to README](../README.md)
 
-Implementation reference updated 2026-11-08 for the agreed combined browsing contract. The README's agreed Files table
+Implementation reference updated 2026-11-12 for folder management and API CSRF bootstrap. The README's agreed Files table
 still defines scope. This guide describes the current backend, not a completed
 frontend integration or deployment. Pending decisions are listed below.
 
@@ -24,9 +24,11 @@ session. Never send an owner/user ID to choose whose storage to access.
   `POST /api/logout/` ends the session; `GET /api/me/` returns the signed-in
   user's ID, username and email. A successful login rotates the CSRF token, so
   subsequent unsafe requests must use the updated cookie value.
-- Login itself requires CSRF protection. No dedicated frontend CSRF-bootstrap
-  endpoint was added; agree that browser flow before frontend integration.
-  Isolated tests obtain the initial token through the existing admin login page.
+- Login itself requires CSRF protection. First call anonymous `GET /api/csrf/`: it
+  returns `200 {"message": "CSRF cookie ready."}` and sets `csrftoken` without
+  creating an authenticated session. Send that cookie and its value in
+  `X-CSRFToken` to login; use the rotated cookie after login. The existing admin
+  login page remains available.
 - Anonymous account profile/logout requests return `403` under the current
   REST Framework session policy; anonymous Files requests return `401`.
 - Cross-origin serving requires a separate origin/cookie/CSRF configuration
@@ -37,7 +39,7 @@ session. Never send an owner/user ID to choose whose storage to access.
 ## Requests and success responses
 
 Paths include the trailing slash. Root storage is represented by an omitted
-listing folder ID or JSON `null` when moving a file.
+listing folder ID or JSON `null` when moving a file or folder.
 
 | Request | Input | Success |
 | --- | --- | --- |
@@ -45,6 +47,9 @@ listing folder ID or JSON `null` when moving a file.
 | `GET /api/folders/` | Optional positive integer `folder_id`; omit for root | `200 {"breadcrumbs": [...], "folders": [...], "files": [...]}` |
 | `GET /api/folders/{id}/` | No body | `200 {"folder": {..., "breadcrumbs": [...]}}` |
 | `POST /api/folders/` | JSON `{"name": "Documents", "parent_id": null}`; parent ID optional | `201 {"folder": {...}}` |
+| `PATCH /api/folders/{id}/` | Exactly `{"name": "Renamed"}` OR `{"parent_id": 123}`; `null` moves to root | `200 {"folder": {..., "breadcrumbs": [...]}}` |
+| `DELETE /api/folders/{id}/` | No body; recoverable subtree deletion | `204`, empty body |
+| `POST /api/folders/{id}/restore/` | No body; deletion-group root ID | `200 {"folder": {..., "breadcrumbs": [...]}}` |
 | `POST /api/files/` | Multipart: exactly one `file`; optional positive integer `folder_id`; optional `conflict_action=keep_both` | `201 {"file": {...}, "warning": null_or_text}` |
 | `GET /api/files/{id}/` | No body | `200 {"file": {...}}`, including uploader, current version and protection |
 | `PUT /api/files/{id}/content/` | Multipart: exactly one `file` containing the complete new content | `200 {"file": {...}, "warning": null_or_text}` |
@@ -52,7 +57,7 @@ listing folder ID or JSON `null` when moving a file.
 | `DELETE /api/files/{id}/` | No body | `204`, empty body |
 | `POST /api/files/{id}/restore/` | No body | `200 {"file": {...}}` |
 | `GET /api/files/{id}/download/` | No body | `200`, attachment stream |
-| `POST /api/files/download/` | JSON `{"file_ids": [123, 456]}` | `200`, ZIP attachment stream |
+| `POST /api/files/download/` | JSON `{"file_ids": [123], "folder_ids": [456]}`; either array optional, at least one selected item | `200`, ZIP attachment stream |
 | `GET /api/files/{id}/versions/` | No body | `200 {"file": {...}, "version_count": n, "versions": [...]}` |
 | `GET /api/files/{id}/versions/{version_id}/download/` | No body; version ID is the history row's `id`, not its version number | `200`, attachment stream |
 
@@ -226,9 +231,32 @@ Missing/corrupt deltas fail the request; they are not replaced with guessed
 content. The current full file stays on primary storage, and history is not a
 set of full retained copies.
 
-ZIPs contain selected owned active files, preserve relative folder paths, and
-deduplicate repeated IDs. No folder ZIP, trash screen, purge endpoint or
-historical rollback endpoint is implemented by this scope.
+ZIPs accept `file_ids`, `folder_ids`, or both. Array entries must be positive
+JSON integers, excluding booleans. At least one selection is required. Folder
+selection recursively includes active owned descendants, preserves paths relative
+to the user storage root, and includes empty directory entries. Repeated IDs and
+overlapping selections produce one archive entry per item. Deleted content,
+retained history, redundant copies and untracked filesystem files are excluded.
+A missing selected source or descendant fails the whole download. Preparation
+uses temporary disk space; no recovery runs on download.
+
+Folder rename and move preserve the folder/file IDs, descendant relationships,
+version and redundant-copy paths, and quota accounting. Rename and move cannot
+be combined in one request. `parent_id: null` uses the normal move operation to
+Home. Name conflicts, self/descendant moves and invalid names return `400`;
+foreign or missing IDs and unavailable source/destination directories return
+`404`. An unchanged name or parent succeeds without moving anything.
+
+Folder deletion hides the active subtree and retains the contents, versions and
+redundant copies. Restore the deletion-group root at its original parent/name;
+restore succeeds for the whole group or leaves it deleted. Previously deleted
+files or subfolders remain deleted and retain their separate recovery state.
+Restore rejects unavailable parents and name conflicts; individual file restore
+cannot bypass a folder deletion group or a hidden containing folder. A group
+restore consumes the one successful restore allowance for each included file.
+Deleting a folder containing an active file that already used that allowance is
+rejected. IDs and retained quota usage remain unchanged. No trash screen, purge
+endpoint, retention policy or historical rollback is added.
 
 Deleted-file restore is separate from repairing missing current bytes. Restore
 uses the original folder/name and rejects conflicts without changing retained
@@ -248,7 +276,8 @@ and missing-file recoveries; SQLite skips those locking checks.
 - [x] Repeatable lifecycle, failure, ownership, CSRF and concurrency tests added.
 - [x] Existing account session routes integrated with Files, including login
   CSRF protection, input validation and cross-app session tests.
-- [ ] Frontend integration and its CSRF-bootstrap/cookie flow.
+- [x] API CSRF-cookie bootstrap added; login still rotates the token.
+- [ ] Frontend integration and browser cookie-flow verification.
 - [x] Quota checks integrated into uploads and replacements. A missing quota
   returns `quota_not_configured`; exceeding it returns `quota_exceeded`.
 - [ ] Confirm the allocatable budget and byte-accounting basis. The incoming

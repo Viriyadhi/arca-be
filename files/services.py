@@ -1,5 +1,9 @@
+import ctypes
+import errno
 import logging
 import os
+import stat
+import sys
 from contextlib import AbstractContextManager
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -47,6 +51,8 @@ def get_user_storage_root(
 def get_folder_path(
     owner: AbstractBaseUser | AnonymousUser,
     folder: Folder | None = None,
+    *,
+    include_deleted: bool = False,
 ) -> Path:
     root = get_user_storage_root(owner)
     names: list[str] = []
@@ -56,6 +62,9 @@ def get_folder_path(
     while current is not None:
         if current.owner_id != owner.pk:
             raise PermissionDenied("This folder does not belong to you.")
+
+        if current.deleted_at is not None and not include_deleted:
+            raise ValidationError({"folder_id": "Folder not found in your storage."})
 
         if current.pk is None or current.pk in visited:
             raise ValidationError("Folder hierarchy is invalid.")
@@ -161,6 +170,7 @@ def get_folder(
         folder = Folder.objects.get(
             pk=folder_id,
             owner_id=owner.pk,
+            deleted_at__isnull=True,
         )
 
     except ObjectDoesNotExist:
@@ -177,17 +187,12 @@ def list_folders(
     get_user_storage_root(owner)
 
     if parent_id is not None:
-        parent_exists = Folder.objects.filter(
-            pk=parent_id,
-            owner_id=owner.pk,
-        ).exists()
-
-        if not parent_exists:
-            raise ValidationError({"parent_id": "Folder not found in your storage."})
+        get_folder(owner, parent_id)
 
     return Folder.objects.filter(
         owner_id=owner.pk,
         parent_id=parent_id,
+        deleted_at__isnull=True,
     ).order_by("name")
 
 
@@ -242,6 +247,7 @@ def _cleanup_failed_creation(
                 owner_id=owner.pk,
                 parent_id=folder.parent_id,
                 name=name,
+                deleted_at__isnull=True,
             )
         )
 
@@ -293,6 +299,7 @@ def create_folder(
                     parent = Folder.objects.select_for_update().get(
                         pk=parent.pk,
                         owner_id=locked_owner.pk,
+                        deleted_at__isnull=True,
                     )
                 except ObjectDoesNotExist:
                     raise ValidationError(
@@ -346,6 +353,431 @@ def create_folder(
                     "Folder cleanup could not complete; review storage state."
                 )
 
+        raise
+
+
+def _rename_directory(source: Path, destination: Path) -> None:
+    """Move a directory atomically without replacing even an empty destination."""
+    if os.name == "nt":
+        os.rename(source, destination)
+        return
+    if not sys.platform.startswith("linux"):
+        raise OSError(errno.ENOTSUP, "Safe directory moves are unavailable.")
+
+    library = ctypes.CDLL(None, use_errno=True)
+    try:
+        rename = library.renameat2
+    except AttributeError:
+        raise OSError(errno.ENOTSUP, "Safe directory moves are unavailable.") from None
+    rename.argtypes = [
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_int,
+        ctypes.c_char_p,
+        ctypes.c_uint,
+    ]
+    rename.restype = ctypes.c_int
+    if rename(-100, os.fsencode(source), -100, os.fsencode(destination), 1) != 0:
+        error_number = ctypes.get_errno()
+        raise OSError(error_number, os.strerror(error_number), str(destination))
+
+
+def get_deleted_folder_path(
+    owner: AbstractBaseUser | AnonymousUser, folder: Folder
+) -> Path:
+    get_user_storage_root(owner)
+    if folder.owner_id != owner.pk or folder.pk is None:
+        raise PermissionDenied("Folder not found in your storage.")
+    root = Path(settings.PRIMARY_STORAGE_PATH) / ".deleted-folders"
+    user_root = root / f"user-{owner.pk}"
+    retained_path = user_root / f"folder-{folder.pk}"
+    if any(path.is_symlink() for path in (root, user_root, retained_path)):
+        raise ValidationError("Deleted-folder storage cannot contain symbolic links.")
+    return retained_path
+
+
+def _restore_directory_after_failure(
+    owner: AbstractBaseUser,
+    folder_id: int,
+    old_path: Path,
+    new_path: Path,
+    source_stat: os.stat_result,
+) -> None:
+    with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
+        get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+        folder = Folder.objects.get(pk=folder_id, owner_id=owner.pk)
+        if folder.deleted_at is None:
+            expected_path = get_folder_path(owner, folder)
+        elif folder.deleted_with_id == folder.pk:
+            expected_path = get_deleted_folder_path(owner, folder)
+        else:
+            raise ValidationError("The folder's deletion group is invalid.")
+        if expected_path == new_path:
+            return
+        if expected_path != old_path:
+            raise ValidationError("The folder location changed during cleanup.")
+        moved_stat = new_path.lstat()
+        if (moved_stat.st_dev, moved_stat.st_ino) != (
+            source_stat.st_dev,
+            source_stat.st_ino,
+        ):
+            raise ValidationError("The moved directory changed during cleanup.")
+        _rename_directory(new_path, old_path)
+
+
+def _update_folder(
+    owner: AbstractBaseUser | AnonymousUser,
+    folder_id: int,
+    *,
+    new_name: str | None = None,
+    parent_id: int | None = None,
+) -> Folder:
+    get_user_storage_root(owner)
+    old_path: Path | None = None
+    new_path: Path | None = None
+    source_stat: os.stat_result | None = None
+    moved = False
+    locked_owner: AbstractBaseUser | None = None
+    try:
+        with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
+            locked_owner = (
+                get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+            )
+            get_user_storage_root(locked_owner)
+            folder = get_folder(locked_owner, folder_id)
+            old_path = get_folder_path(locked_owner, folder)
+            if new_name is not None:
+                if folder.name == new_name:
+                    return folder
+                folder.name = new_name
+                field = "name"
+            else:
+                parent = (
+                    get_folder(locked_owner, parent_id)
+                    if parent_id is not None
+                    else None
+                )
+                if folder.parent_id == parent_id:
+                    return folder
+                folder.parent = parent
+                field = "parent"
+            folder.full_clean()
+            new_path = get_folder_path(locked_owner, folder)
+            if not old_path.is_dir() or not new_path.parent.is_dir():
+                raise FileNotFoundError(
+                    "The folder or destination is unavailable on storage."
+                )
+            source_stat = old_path.lstat()
+            try:
+                _rename_directory(old_path, new_path)
+            except FileExistsError:
+                raise ValidationError(
+                    "A file or folder already uses the destination name."
+                ) from None
+            moved = True
+            try:
+                folder.save(update_fields=[field])
+            except Exception:
+                try:
+                    _rename_directory(new_path, old_path)
+                    moved = False
+                except Exception:
+                    logger.exception(
+                        "Folder move could not be reversed before rollback."
+                    )
+                raise
+        return folder
+    except Exception:
+        if (
+            moved
+            and locked_owner is not None
+            and old_path is not None
+            and new_path is not None
+            and source_stat is not None
+        ):
+            try:
+                _restore_directory_after_failure(
+                    locked_owner, folder_id, old_path, new_path, source_stat
+                )
+            except Exception:
+                logger.exception(
+                    "Folder move cleanup could not complete; review storage state."
+                )
+        raise
+
+
+def rename_folder(
+    owner: AbstractBaseUser | AnonymousUser, folder_id: int, new_name: str
+) -> Folder:
+    return _update_folder(owner, folder_id, new_name=new_name)
+
+
+def move_folder(
+    owner: AbstractBaseUser | AnonymousUser, folder_id: int, parent_id: int | None
+) -> Folder:
+    return _update_folder(owner, folder_id, parent_id=parent_id)
+
+
+def get_folder_subtree(
+    owner: AbstractBaseUser | AnonymousUser, folder: Folder
+) -> list[Folder]:
+    folders = [get_folder(owner, folder.pk)]
+    visited = {folder.pk}
+    current_ids = [folder.pk]
+    while current_ids:
+        children = list(
+            Folder.objects.filter(
+                owner_id=owner.pk, parent_id__in=current_ids, deleted_at__isnull=True
+            ).order_by("pk")
+        )
+        current_ids = []
+        for child in children:
+            if child.pk in visited:
+                raise ValidationError("Folder hierarchy is invalid.")
+            visited.add(child.pk)
+            folders.append(child)
+            current_ids.append(child.pk)
+    return folders
+
+
+def _check_folder_tree(
+    owner: AbstractBaseUser,
+    root: Folder,
+    folders: list[Folder],
+    files: list[File],
+    stored_root: Path,
+    *,
+    verify_contents: bool = False,
+) -> None:
+    original_root = get_folder_path(owner, root, include_deleted=True)
+    expected: dict[Path, File | None] = {}
+    for folder in folders:
+        relative_path = get_folder_path(
+            owner, folder, include_deleted=True
+        ).relative_to(original_root)
+        expected[relative_path] = None
+    for stored_file in files:
+        parent = cast(Folder, stored_file.folder)
+        relative_path = get_folder_path(
+            owner, parent, include_deleted=True
+        ).relative_to(original_root) / str(stored_file.name)
+        expected[relative_path] = stored_file
+    pending = [stored_root]
+    seen: set[Path] = set()
+    while pending:
+        path = pending.pop()
+        relative_path = path.relative_to(stored_root)
+        path_stat = path.lstat()
+        if relative_path not in expected or stat.S_ISLNK(path_stat.st_mode):
+            raise ValidationError(
+                "The folder contains unmanaged content or symbolic links."
+            )
+        item = expected[relative_path]
+        if item is None:
+            if not stat.S_ISDIR(path_stat.st_mode):
+                raise ValidationError("A folder directory is unavailable on storage.")
+            pending.extend(path.iterdir())
+        else:
+            if not stat.S_ISREG(path_stat.st_mode):
+                raise ValidationError("A file is unavailable on storage.")
+            if verify_contents:
+                with path.open("rb") as contents:
+                    if (
+                        path_stat.st_size != item.size_bytes
+                        or file_digest(contents, "sha256").hexdigest() != item.sha256
+                    ):
+                        raise ValidationError(
+                            "Retained file contents do not match their saved checksum."
+                        )
+        seen.add(relative_path)
+    if seen != set(expected):
+        raise FileNotFoundError("A folder or file is missing from storage.")
+
+
+def delete_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> Folder:
+    get_user_storage_root(owner)
+    moved = False
+    old_path: Path | None = None
+    new_path: Path | None = None
+    source_stat: os.stat_result | None = None
+    locked_owner: AbstractBaseUser | None = None
+    try:
+        with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
+            locked_owner = (
+                get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+            )
+            get_user_storage_root(locked_owner)
+            root = get_folder(locked_owner, folder_id)
+            folders = get_folder_subtree(locked_owner, root)
+            folder_ids = [folder.pk for folder in folders]
+            files = list(
+                File.objects.filter(
+                    owner_id=owner.pk, folder_id__in=folder_ids, deleted_at__isnull=True
+                )
+            )
+            if any(item.has_been_restored for item in files):
+                raise ValidationError(
+                    "This folder contains a file that has already been recovered once."
+                )
+            old_path = get_folder_path(locked_owner, root)
+            _check_folder_tree(locked_owner, root, folders, files, old_path)
+            new_path = get_deleted_folder_path(locked_owner, root)
+            new_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            source_stat = old_path.lstat()
+            try:
+                _rename_directory(old_path, new_path)
+            except FileExistsError:
+                raise ValidationError(
+                    "Retained folder storage is already occupied."
+                ) from None
+            moved = True
+            deleted_at = timezone.now()
+            try:
+                Folder.objects.filter(pk__in=folder_ids).update(
+                    deleted_at=deleted_at, deleted_with=root
+                )
+                File.objects.filter(pk__in=[item.pk for item in files]).update(
+                    deleted_at=deleted_at, deleted_with=root, updated_at=deleted_at
+                )
+            except Exception:
+                try:
+                    _rename_directory(new_path, old_path)
+                    moved = False
+                except Exception:
+                    logger.exception(
+                        "Folder deletion could not be reversed before rollback."
+                    )
+                raise
+            root.deleted_at = deleted_at
+            root.deleted_with = root
+        return root
+    except Exception:
+        if (
+            moved
+            and locked_owner is not None
+            and old_path is not None
+            and new_path is not None
+            and source_stat is not None
+        ):
+            try:
+                _restore_directory_after_failure(
+                    locked_owner, folder_id, old_path, new_path, source_stat
+                )
+            except Exception:
+                logger.exception(
+                    "Folder deletion cleanup could not complete; review storage state."
+                )
+        raise
+
+
+def restore_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> Folder:
+    get_user_storage_root(owner)
+    moved = False
+    old_path: Path | None = None
+    new_path: Path | None = None
+    source_stat: os.stat_result | None = None
+    locked_owner: AbstractBaseUser | None = None
+    try:
+        with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
+            locked_owner = (
+                get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+            )
+            get_user_storage_root(locked_owner)
+            try:
+                root = Folder.objects.get(
+                    pk=folder_id, owner_id=owner.pk, deleted_at__isnull=False
+                )
+            except ObjectDoesNotExist:
+                raise ValidationError(
+                    {"folder_id": "Deleted folder not found in your storage."}
+                ) from None
+            if root.deleted_with_id != root.pk:
+                raise ValidationError(
+                    "Restore the selected deletion group's root folder."
+                )
+            folders = list(Folder.objects.filter(deleted_with=root))
+            files = list(File.objects.filter(deleted_with=root))
+            folder_ids = {folder.pk for folder in folders}
+            if root.pk not in folder_ids or any(
+                folder.owner_id != owner.pk
+                or folder.deleted_at is None
+                or (folder.pk != root.pk and folder.parent_id not in folder_ids)
+                for folder in folders
+            ):
+                raise ValidationError("The retained folder hierarchy is invalid.")
+            if any(
+                item.owner_id != owner.pk
+                or item.deleted_at is None
+                or item.folder_id not in folder_ids
+                or item.has_been_restored
+                for item in files
+            ):
+                raise ValidationError(
+                    "The retained files cannot be restored as one group."
+                )
+            if root.parent_id is not None:
+                try:
+                    get_folder(locked_owner, root.parent_id)
+                except ValidationError:
+                    raise ValidationError(
+                        "Restore the original parent folder first."
+                    ) from None
+            old_path = get_deleted_folder_path(locked_owner, root)
+            _check_folder_tree(
+                locked_owner, root, folders, files, old_path, verify_contents=True
+            )
+            root.deleted_at = None
+            root.full_clean()
+            new_path = get_folder_path(locked_owner, root)
+            if not new_path.parent.is_dir():
+                raise ValidationError(
+                    "The original parent folder is unavailable on storage."
+                )
+            source_stat = old_path.lstat()
+            try:
+                _rename_directory(old_path, new_path)
+            except FileExistsError:
+                raise ValidationError(
+                    "A file or folder already uses the original name."
+                ) from None
+            moved = True
+            try:
+                Folder.objects.filter(pk__in=folder_ids).update(
+                    deleted_at=None, deleted_with=None
+                )
+                File.objects.filter(pk__in=[item.pk for item in files]).update(
+                    deleted_at=None,
+                    deleted_with=None,
+                    has_been_restored=True,
+                    updated_at=timezone.now(),
+                )
+            except Exception:
+                try:
+                    _rename_directory(new_path, old_path)
+                    moved = False
+                except Exception:
+                    logger.exception(
+                        "Folder restore could not be reversed before rollback."
+                    )
+                raise
+            root.deleted_with = None
+        return root
+    except Exception:
+        if (
+            moved
+            and locked_owner is not None
+            and old_path is not None
+            and new_path is not None
+            and source_stat is not None
+        ):
+            try:
+                _restore_directory_after_failure(
+                    locked_owner, folder_id, old_path, new_path, source_stat
+                )
+            except Exception:
+                logger.exception(
+                    "Folder restore cleanup could not complete; review storage state."
+                )
         raise
 
 
@@ -525,6 +957,7 @@ def _choose_upload_name(
             owner_id=owner.pk,
             parent_id=folder.pk if folder is not None else None,
             name=candidate_name,
+            deleted_at__isnull=True,
         ).exists()
 
         candidate_path = folder_path / candidate_name
@@ -628,6 +1061,7 @@ def upload_file(
                     folder = Folder.objects.select_for_update().get(
                         pk=folder.pk,
                         owner_id=locked_owner.pk,
+                        deleted_at__isnull=True,
                     )
                 except ObjectDoesNotExist:
                     raise ValidationError(
@@ -893,6 +1327,7 @@ def _cleanup_file_rename(
                 owner_id=owner.pk,
                 parent_id=folder_id,
                 name=name,
+                deleted_at__isnull=True,
             ).exists()
 
             if file_exists or folder_exists:
@@ -1024,6 +1459,7 @@ def _cleanup_file_move(
                 owner_id=owner.pk,
                 parent_id=folder_id,
                 name=file_name,
+                deleted_at__isnull=True,
             ).exists()
 
             if file_exists or folder_exists:
@@ -1318,6 +1754,11 @@ def restore_file(
             if stored_file.has_been_restored:
                 raise ValidationError(
                     {"recovery": "This file has already been recovered once."}
+                )
+
+            if stored_file.deleted_with_id is not None:
+                raise ValidationError(
+                    {"recovery": "Restore this file through its folder deletion group."}
                 )
 
             original_path = get_file_path(locked_owner, stored_file)
