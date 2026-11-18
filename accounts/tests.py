@@ -165,3 +165,47 @@ class AccountFilesIntegrationTests(StorageTestCase):
         self.assertEqual(browser.get("/api/files/").status_code, 401)
         self.assertEqual(browser.get("/api/me/").status_code, 403)
         self.assertEqual(browser.get("/api/dashboard/").status_code, 403)
+
+
+class CsrfBootstrapTests(TestCase):
+    def test_anonymous_bootstrap_sets_cookie_without_authenticating(self):
+        client = Client(enforce_csrf_checks=True)
+        response = client.get("/api/csrf/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"message": "CSRF cookie ready."})
+        self.assertTrue(client.cookies["csrftoken"].value)
+        self.assertNotIn("sessionid", response.cookies)
+        self.assertNotIn("_auth_user_id", client.session)
+        self.assertEqual(client.get("/api/me/").status_code, 403)
+        self.assertEqual(client.post("/api/csrf/").status_code, 405)
+
+    def test_api_cookie_bootstraps_login_and_rotation_for_protected_writes(self):
+        get_user_model().objects.create_user(
+            username="reviewer", password="test-password"
+        )
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(client.get("/api/csrf/").status_code, 200)
+        before = client.cookies["csrftoken"].value
+        self.assertEqual(
+            client.post(
+                "/api/login/",
+                {"username": "reviewer", "password": "test-password"},
+                content_type="application/json",
+            ).status_code,
+            403,
+        )
+        response = client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+            HTTP_X_CSRFTOKEN=before,
+        )
+        self.assertEqual(response.status_code, 200)
+        after = client.cookies["csrftoken"].value
+        self.assertNotEqual(before, after)
+        self.assertEqual(
+            client.post("/api/logout/", HTTP_X_CSRFTOKEN=before).status_code, 403
+        )
+        self.assertEqual(
+            client.post("/api/logout/", HTTP_X_CSRFTOKEN=after).status_code, 200
+        )
