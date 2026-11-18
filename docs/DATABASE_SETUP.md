@@ -27,11 +27,25 @@ login password. No shared-server address or shared password is required.
 Uploads and replacements now require an assigned quota. The default
 `ALLOCATABLE_STORAGE_BYTES=0` means no budget has been configured; it is not an
 unlimited allowance. Choose an explicit local test budget before assigning
-quotas, then run this only against your local database:
+quotas. For example, this **local test budget only** assigns 10 MiB per user
+from a 40 MiB budget; it does not select the deployment budget. Run only against
+your local database:
 
 ```bash
-python manage.py assign_quotas
+export ALLOCATABLE_STORAGE_BYTES=41943040
+.venv/bin/python manage.py assign_quotas
 ```
+
+PowerShell:
+
+```powershell
+$env:ALLOCATABLE_STORAGE_BYTES = "41943040"
+.\.venv\Scripts\python.exe manage.py assign_quotas
+```
+
+Keep the budget in your local environment or ignored `.env` for subsequent
+assignment commands. `GET /api/me/quota/` reports your signed-in user's limit,
+used bytes and remaining bytes.
 
 The command creates missing quotas using one quarter of that configured budget
 per user, for up to four existing users. Existing quotas are preserved, not reset.

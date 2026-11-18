@@ -116,9 +116,15 @@ Implementation update, 2026-11-06: the combined branch retains Files and account
 session APIs and the existing dashboard storage/system endpoints. Dashboard
 views, routes and tests now live in the registered `dashboard` app; `accounts`
 owns authentication and account information. Protection/compression aggregates
-and quota enforcement are still incomplete. This records partial implementation,
+and quota enforcement were still incomplete at that review. This records partial implementation,
 without changing the target responsibilities or approving additional metrics or
 schemas.
+
+Implementation update, 2026-11-18: quota assignment, `GET /api/me/quota/` and
+upload/replacement enforcement are integrated on the reviewed branch. The
+implementation sums retained logical full-version sizes; the team's final
+accounting basis and deployment budget remain unconfirmed. Dashboard
+protection/compression aggregates remain incomplete.
 
 Dashboard schemas and collection behavior remain [API proposals](api-proposals.md);
 reviewing those designs does not authorize implementation.

@@ -31,6 +31,7 @@ Create the database/account using the SQL in Step 5 if you have not done so.
 | `MYSQL_USER` | `arca_app` |
 | `MYSQL_HOST` | `127.0.0.1` |
 | `MYSQL_PORT` | `3306` |
+| `ALLOCATABLE_STORAGE_BYTES` | `0` (unconfigured); set a positive local budget before `assign_quotas`. |
 | `PRIMARY_STORAGE_PATH` | `../test-storage/primary`, relative to the checkout's location. |
 | `VERSION_STORAGE_PATH` | `../test-storage/secondary/versions`, relative to the checkout's location. |
 | `REDUNDANCY_STORAGE_PATH` | `../test-storage/secondary/redundancy`, relative to the checkout's location. |
@@ -51,6 +52,11 @@ New-Item -ItemType Directory -Force -Path "..\test-storage\primary", "..\test-st
 Server storage roots must point to operator-prepared storage. These test folders
 are local development defaults. Settings load a local `.env` through `python-dotenv`; exported environment
 variables take precedence. Never commit credentials.
+
+Folder rename, move, deletion and restore require no-overwrite directory moves:
+Linux uses `renameat2(RENAME_NOREPLACE)` and Windows uses `os.rename`. Other
+platforms fail these operations safely. Windows behavior still needs a native
+Windows integration run; the Linux suite does not establish Windows readiness.
 
 ## Local demo data
 
@@ -130,7 +136,7 @@ The `-B` flag avoids generating Python bytecode files.
 
 SQLite verifies lifecycle, permissions, CSRF, failure handling, compression and
 reconstruction. Its test collation approximates the case-sensitive MySQL
-collation, but SQLite cannot verify MySQL row locks. Three concurrency tests
+collation, but SQLite cannot verify MySQL row locks. Six row-lock/concurrency tests
 are skipped on SQLite.
 
 On Linux with `mysqld` on `PATH`, run the same suite including row-lock tests:
