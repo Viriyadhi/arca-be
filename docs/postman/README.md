@@ -292,7 +292,8 @@ Folder delete retains the active subtree as a recovery group. Only the group
 root can restore it, at the original parent/name, with all-or-nothing validation.
 Previously deleted files and subfolder groups remain deleted. Individual-file
 restore cannot bypass a group or hidden parent. Group restore consumes each
-included file's one-successful-restore allowance; deleting a folder containing an
-active file that already used that allowance is rejected. Retained quota usage
+included file's one-successful-restore allowance. A folder can be deleted again.
+If any included file has already used its allowance, restore returns HTTP 400
+and the whole group stays deleted. Retained quota usage
 is unchanged. The runner demonstrates this on the newly created empty
 destination; it does not delete seeded folders.

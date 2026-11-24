@@ -1034,7 +1034,7 @@
             "method": "DELETE",
             "header": [],
             "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
-            "description": "Opt-in: recoverably delete the created destination while it is still empty. Deletes active owned subtree as one group; retained history/copies/quota remain. Previously deleted items stay separately deleted. Rejects any included file that already used its restore allowance."
+            "description": "Opt-in: recoverably delete the created destination while it is still empty. Deletes active owned subtree as one group; retained history/copies/quota remain. Previously deleted items stay separately deleted. Deletion is allowed even if included files have used their restore allowance."
           },
           "event": [
             {
@@ -1066,7 +1066,7 @@
                 "method": "DELETE",
                 "header": [],
                 "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
-                "description": "Opt-in: recoverably delete the created destination while it is still empty. Deletes active owned subtree as one group; retained history/copies/quota remain. Previously deleted items stay separately deleted. Rejects any included file that already used its restore allowance."
+                "description": "Opt-in: recoverably delete the created destination while it is still empty. Deletes active owned subtree as one group; retained history/copies/quota remain. Previously deleted items stay separately deleted. Deletion is allowed even if included files have used their restore allowance."
               },
               "status": "No Content",
               "code": 204,
@@ -1083,7 +1083,7 @@
             "method": "POST",
             "header": [],
             "url": "{{base_url}}/api/folders/{{test_destination_id}}/restore/",
-            "description": "Opt-in: restore the destination deletion-group root at its original parent/name. All-or-nothing on conflict or unavailable parent. A group restore consumes included files' one-restore allowance; this runner example restores an empty folder before Files writes into it."
+            "description": "Opt-in: restore the destination deletion-group root at its original parent/name. Returns 400 and leaves the group deleted on conflict, unavailable parent, or if any included file has used its restore allowance. A group restore consumes included files' one-restore allowance; this runner example restores an empty folder before Files writes into it."
           },
           "event": [
             {
@@ -1116,7 +1116,7 @@
                 "method": "POST",
                 "header": [],
                 "url": "{{base_url}}/api/folders/{{test_destination_id}}/restore/",
-                "description": "Opt-in: restore the destination deletion-group root at its original parent/name. All-or-nothing on conflict or unavailable parent. A group restore consumes included files' one-restore allowance; this runner example restores an empty folder before Files writes into it."
+                "description": "Opt-in: restore the destination deletion-group root at its original parent/name. Returns 400 and leaves the group deleted on conflict, unavailable parent, or if any included file has used its restore allowance. A group restore consumes included files' one-restore allowance; this runner example restores an empty folder before Files writes into it."
               },
               "status": "OK",
               "code": 200,

@@ -141,8 +141,9 @@ claim every feature is finished or deployed.
   contents. **One successful recovery per file lifetime is provisional and still
   needs team confirmation.**
 - Folder recovery is all-or-nothing, leaves earlier deletions deleted, and
-  consumes included files' recovery allowance. Folder deletion rejects active
-  files whose allowance is already consumed. IDs, history, copies and retained
+  consumes included files' recovery allowance. A folder can be deleted again.
+  If any included file has used its allowance, restoring the whole folder is
+  blocked. IDs, history, copies and retained
   quota usage stay unchanged. See [API details](docs/files-api.md).
 - Cancel Upload effects, replacement preconditions, quota accounting, ZIP limits,
   and retained-data policies still have open details. Additional routes need a

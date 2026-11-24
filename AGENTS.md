@@ -924,11 +924,11 @@ Confirmed 2026-11-12: recoverable folder-tree deletion is approved through
 `DELETE /api/folders/{id}/`, with `POST /api/folders/{id}/restore/` restoring the
 exact deletion group at its original location as a unit. Previously deleted
 items remain deleted. Preserve IDs, bytes, history, redundant copies and retained
-quota usage. Naming conflicts block restore without partial changes. Reject
-folder deletion if an included active file has already been restored once;
-successful group restore consumes the existing one-restore allowance for each
-included file. This folder restriction is approved under the still-provisional
-one-restore-per-file rule. Deletion-group metadata and the required migration
+quota usage. Naming conflicts block restore without partial changes. A successful
+group restore consumes each included file's allowance under the provisional
+one-restore-per-file rule. Revised 2026-11-24: allow folder deletion even if an
+included file has already been restored once. If any included file has used
+its allowance, reject restoration of the whole deletion group. Deletion-group metadata and the required migration
 are authorized. No trash listing, purge, retention policy or historical-version
 rollback is added. Existing individual-file restore does not implicitly restore
 deleted ancestor folders or bypass folder-group recovery.

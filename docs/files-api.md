@@ -254,8 +254,10 @@ files or subfolders remain deleted and retain their separate recovery state.
 Restore rejects unavailable parents and name conflicts; individual file restore
 cannot bypass a folder deletion group or a hidden containing folder. A group
 restore consumes the one successful restore allowance for each included file.
-Deleting a folder containing an active file that already used that allowance is
-rejected. IDs and retained quota usage remain unchanged. No trash screen, purge
+A folder can be deleted again. If any included file has already used its
+allowance, restore returns HTTP 400 and the entire group stays deleted. This
+limit is tracked per file, so a group with no files can be restored again.
+IDs and retained quota usage remain unchanged. No trash screen, purge
 endpoint, retention policy or historical rollback is added.
 
 Deleted-file restore is separate from repairing missing current bytes. Restore
