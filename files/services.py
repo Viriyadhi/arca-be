@@ -649,10 +649,6 @@ def delete_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> Fo
                     owner_id=owner.pk, folder_id__in=folder_ids, deleted_at__isnull=True
                 )
             )
-            if any(item.has_been_restored for item in files):
-                raise ValidationError(
-                    "This folder contains a file that has already been recovered once."
-                )
             old_path = get_folder_path(locked_owner, root)
             _check_folder_tree(locked_owner, root, folders, files, old_path)
             new_path = get_deleted_folder_path(locked_owner, root)
@@ -743,11 +739,15 @@ def restore_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> F
                 item.owner_id != owner.pk
                 or item.deleted_at is None
                 or item.folder_id not in folder_ids
-                or item.has_been_restored
                 for item in files
             ):
                 raise ValidationError(
                     "The retained files cannot be restored as one group."
+                )
+            if any(item.has_been_restored for item in files):
+                raise ValidationError(
+                    "This folder cannot be restored because it contains a file "
+                    "that has already been recovered once."
                 )
             if root.parent_id is not None:
                 try:

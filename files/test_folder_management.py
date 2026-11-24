@@ -423,8 +423,6 @@ class FolderRecoveryTests(StorageTestCase):
         self.assertEqual(
             list(Folder.objects.values_list("pk", flat=True).order_by("pk")), ids
         )
-        self.assertEqual(self.delete_folder(tree).status_code, 400)
-        self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"new")
 
     def test_predeleted_child_group_remains_deleted_after_parent_group_restore(self):
         tree = create_folder(self.owner, "Tree")
@@ -472,7 +470,7 @@ class FolderRecoveryTests(StorageTestCase):
         self.assertEqual(self.restore_folder(tree).status_code, 200)
         self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"keep")
 
-    def test_restore_only_group_root_and_owner_and_reject_repeat_restored_file_delete(
+    def test_restore_requires_group_root_and_owner(
         self,
     ):
         tree = create_folder(self.owner, "Tree")
@@ -485,10 +483,31 @@ class FolderRecoveryTests(StorageTestCase):
         self.assertEqual(self.restore_folder(child).status_code, 400)
         self.assertEqual(self.restore_folder(tree).status_code, 200)
         self.assertEqual(self.restore_folder(tree).status_code, 404)
-        self.assertEqual(self.delete_folder(child).status_code, 400)
         stored.refresh_from_db()
         self.assertIsNone(stored.deleted_at)
         self.assertEqual(get_file_path(self.owner, stored).read_bytes(), b"keep")
+
+    def test_restored_folder_can_be_deleted_again_but_group_cannot_be_restored(self):
+        tree = create_folder(self.owner, "Tree")
+        child = create_folder(self.owner, "Child", tree)
+        restored = self.upload("restored.txt", b"original", folder=child)
+        self.assertEqual(self.delete_folder(tree).status_code, 204)
+        self.assertEqual(self.restore_folder(tree).status_code, 200)
+        fresh = self.upload("fresh.txt", b"new", folder=tree)
+        usage = get_user_quota_usage(self.owner)
+
+        self.assertEqual(self.delete_folder(tree).status_code, 204)
+        response = self.restore_folder(tree)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("already been recovered once", response.json()["errors"][0])
+        self.assertEqual(self.client.get("/api/folders/").json()["folders"], [])
+        restored.refresh_from_db()
+        fresh.refresh_from_db()
+        self.assertIsNotNone(restored.deleted_at)
+        self.assertIsNotNone(fresh.deleted_at)
+        self.assertTrue(restored.has_been_restored)
+        self.assertFalse(fresh.has_been_restored)
+        self.assertEqual(get_user_quota_usage(self.owner), usage)
 
     def test_standalone_deleted_file_cannot_be_restored_through_hidden_folder(self):
         tree = create_folder(self.owner, "Tree")
