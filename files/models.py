@@ -86,7 +86,7 @@ class Folder(models.Model):
                 raise ValidationError({"parent": "Choose an active parent folder."})
 
             if self.pk is not None and self.parent_id == self.pk:
-                raise ValidationError({"parent": "A folder cannot be its own parrent."})
+                raise ValidationError({"parent": "A folder cannot be its own parent."})
 
             ancestor: Folder | None = parent
             visited: set[int] = set()
