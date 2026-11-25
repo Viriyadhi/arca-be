@@ -1,4 +1,5 @@
-from typing import ClassVar, cast
+from datetime import datetime
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from django.conf import settings
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
@@ -18,28 +19,31 @@ class Folder(models.Model):
         related_name="folders",
     )
 
-    name = models.CharField(
-        max_length=255,
-        db_collation="utf8mb4_0900_bin",
-    )
-
-    parent = models.ForeignKey(
-        "self",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="children",
-    )
-
-    created_at = models.DateTimeField(auto_now_add=True)
-    deleted_at = models.DateTimeField(null=True, blank=True)
-    deleted_with = models.ForeignKey(
-        "self",
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="deleted_folders",
-    )
+    if TYPE_CHECKING:
+        # Type-checker placeholders. Django installs the fields below at runtime.
+        name: str = ""
+        parent: "Folder | None" = None
+        created_at: datetime | None = None
+        deleted_at: datetime | None = None
+        deleted_with: "Folder | None" = None
+    else:
+        name = models.CharField(max_length=255, db_collation="utf8mb4_0900_bin")
+        parent = models.ForeignKey(
+            "self",
+            on_delete=models.PROTECT,
+            null=True,
+            blank=True,
+            related_name="children",
+        )
+        created_at = models.DateTimeField(auto_now_add=True)
+        deleted_at = models.DateTimeField(null=True, blank=True)
+        deleted_with = models.ForeignKey(
+            "self",
+            on_delete=models.PROTECT,
+            null=True,
+            blank=True,
+            related_name="deleted_folders",
+        )
 
     class Meta:
         constraints: ClassVar[list[models.UniqueConstraint]] = [
@@ -62,7 +66,7 @@ class Folder(models.Model):
 
     def clean(self):
         super().clean()
-        name = cast(str, self.name) or ""
+        name = self.name or ""
 
         if (
             not name.strip()
@@ -101,7 +105,7 @@ class Folder(models.Model):
 
                 visited.add(ancestor.pk)
                 try:
-                    ancestor = cast("Folder | None", ancestor.parent)
+                    ancestor = ancestor.parent
                 except ObjectDoesNotExist:
                     raise ValidationError(
                         {"parent": "Parent folder hierarchy is invalid."}
@@ -141,18 +145,18 @@ class File(models.Model):
         related_name="files",
     )
 
-    folder = models.ForeignKey(
-        Folder,
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="files",
-    )
-
-    name = models.CharField(
-        max_length=255,
-        db_collation="utf8mb4_0900_bin",
-    )
+    if TYPE_CHECKING:
+        folder: Folder | None = None
+        name: str = ""
+    else:
+        folder = models.ForeignKey(
+            Folder,
+            on_delete=models.PROTECT,
+            null=True,
+            blank=True,
+            related_name="files",
+        )
+        name = models.CharField(max_length=255, db_collation="utf8mb4_0900_bin")
 
     size_bytes = models.PositiveBigIntegerField()
     sha256 = models.CharField(max_length=64)
@@ -168,13 +172,16 @@ class File(models.Model):
     has_been_restored = models.BooleanField(
         default=False,  # pyright: ignore[reportArgumentType]
     )
-    deleted_with = models.ForeignKey(
-        Folder,
-        on_delete=models.PROTECT,
-        null=True,
-        blank=True,
-        related_name="deleted_files",
-    )
+    if TYPE_CHECKING:
+        deleted_with: Folder | None = None
+    else:
+        deleted_with = models.ForeignKey(
+            Folder,
+            on_delete=models.PROTECT,
+            null=True,
+            blank=True,
+            related_name="deleted_files",
+        )
 
     class Meta:
         constraints: ClassVar[list[models.UniqueConstraint]] = [
@@ -201,7 +208,7 @@ class File(models.Model):
     def clean(self) -> None:
         super().clean()
 
-        file_name = cast(str, self.name) or ""
+        file_name = self.name or ""
 
         if (
             not file_name.strip()

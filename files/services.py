@@ -405,7 +405,7 @@ def _get_current_file_storage_path(owner: AbstractBaseUser, stored_file: File) -
     root = cast(Folder, stored_file.deleted_with)
     if root.deleted_at is None or root.deleted_with_id != root.pk:
         raise ValidationError("The file's deletion group is invalid.")
-    containing_folder = cast(Folder | None, stored_file.folder)
+    containing_folder = stored_file.folder
     if containing_folder is None:
         raise ValidationError("The file's deletion group is invalid.")
     original_root = get_folder_path(owner, root, include_deleted=True)
@@ -415,7 +415,7 @@ def _get_current_file_storage_path(owner: AbstractBaseUser, stored_file: File) -
     except ValueError:
         raise ValidationError("The file's deletion group is invalid.") from None
 
-    name = cast(str, stored_file.name)
+    name = stored_file.name
     if (
         not name.strip()
         or name in {".", ".."}
@@ -474,8 +474,9 @@ def _update_folder(
     locked_owner: AbstractBaseUser | None = None
     try:
         with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
-            locked_owner = (
-                get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+            locked_owner = cast(
+                AbstractBaseUser,
+                get_user_model()._default_manager.select_for_update().get(pk=owner.pk),
             )
             get_user_storage_root(locked_owner)
             folder = get_folder(locked_owner, folder_id)
@@ -637,8 +638,9 @@ def delete_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> Fo
     locked_owner: AbstractBaseUser | None = None
     try:
         with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
-            locked_owner = (
-                get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+            locked_owner = cast(
+                AbstractBaseUser,
+                get_user_model()._default_manager.select_for_update().get(pk=owner.pk),
             )
             get_user_storage_root(locked_owner)
             root = get_folder(locked_owner, folder_id)
@@ -709,8 +711,9 @@ def restore_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> F
     locked_owner: AbstractBaseUser | None = None
     try:
         with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
-            locked_owner = (
-                get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
+            locked_owner = cast(
+                AbstractBaseUser,
+                get_user_model()._default_manager.select_for_update().get(pk=owner.pk),
             )
             get_user_storage_root(locked_owner)
             try:
