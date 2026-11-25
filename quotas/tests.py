@@ -1,8 +1,10 @@
 from io import StringIO
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import OperationalError
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
@@ -210,6 +212,20 @@ class QuotaServiceTests(TestCase):
             {"limit_bytes": 100, "used_bytes": 0, "remaining_bytes": 100},
         )
 
+    def test_my_quota_endpoint_reports_database_failure(self):
+        create_user_quota(self.user, total_budget_bytes=400)
+        self.client.force_login(self.user)
+        for service in ("get_user_quota", "get_user_quota_usage"):
+            with (
+                self.subTest(service=service),
+                patch(f"quotas.views.{service}", side_effect=OperationalError("test failure")),
+                self.assertLogs("quotas.views", level="ERROR"),
+            ):
+                response = self.client.get("/api/me/quota/")
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(
+                    response.json(), {"detail": "Your storage quota is temporarily unavailable."}
+                )
 
     def test_calculate_quota_rejects_noninteger_inputs(self):
         for invalid in (True, 4.5, "4", None):
@@ -247,3 +263,57 @@ class QuotaServiceTests(TestCase):
             self.assertEqual(existing.quota_bytes, 80)
             self.assertEqual(Quota.objects.get(user=other).quota_bytes, 100)
             self.assertEqual(Quota.objects.count(), 2)
+
+    @override_settings(ALLOCATABLE_STORAGE_BYTES=403)
+    def test_check_allocations_verifies_four_explicit_users_without_mutation(self):
+        users = [self.user] + [
+            User.objects.create_user(username=f"quota-user-{index}") for index in range(3)
+        ]
+        for user in users:
+            Quota.objects.create(user=user, quota_bytes=100)
+        User.objects.create_user(username="operator-without-quota", is_staff=True)
+        before = list(Quota.objects.order_by("pk").values())
+        output = StringIO()
+
+        call_command("assign_quotas", "--check", *(user.username for user in users), stdout=output)
+
+        self.assertIn("Verified 4 users with 100 bytes each", output.getvalue())
+        self.assertEqual(list(Quota.objects.order_by("pk").values()), before)
+
+    @override_settings(ALLOCATABLE_STORAGE_BYTES=400)
+    def test_check_allocations_reports_errors_without_mutation(self):
+        inactive = User.objects.create_user(username="inactive", is_active=False)
+        User.objects.create_user(username="unconfigured")
+        unequal = User.objects.create_user(username="unequal")
+        Quota.objects.create(user=inactive, quota_bytes=100)
+        Quota.objects.create(user=unequal, quota_bytes=200)
+        Quota.objects.create(user=self.user, quota_bytes=100)
+        before = list(Quota.objects.order_by("pk").values())
+
+        with self.assertRaises(CommandError) as caught:
+            call_command(
+                "assign_quotas", "--check", "inactive", "unconfigured", "unequal", "missing"
+            )
+
+        message = str(caught.exception)
+        for detail in (
+            "inactive: account is inactive.",
+            "unconfigured: quota not assigned.",
+            "unequal: expected 100 bytes, found 200 bytes.",
+            "missing: account not found.",
+            f"{self.user.username}: quota assigned outside the specified users.",
+        ):
+            self.assertIn(detail, message)
+        self.assertEqual(list(Quota.objects.order_by("pk").values()), before)
+
+    @override_settings(ALLOCATABLE_STORAGE_BYTES=400)
+    def test_check_allocations_rejects_duplicate_usernames(self):
+        with self.assertRaisesMessage(CommandError, "Specify 4 distinct application usernames."):
+            call_command("assign_quotas", "--check", *([self.user.username] * 4))
+        self.assertFalse(Quota.objects.exists())
+
+    @override_settings(ALLOCATABLE_STORAGE_BYTES=0)
+    def test_check_allocations_rejects_unconfigured_budget(self):
+        with self.assertRaisesMessage(CommandError, "Invalid ALLOCATABLE_STORAGE_BYTES"):
+            call_command("assign_quotas", "--check", "one", "two", "three", "four")
+        self.assertFalse(Quota.objects.exists())
