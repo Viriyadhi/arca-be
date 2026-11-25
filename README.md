@@ -6,10 +6,9 @@ management, linear version history, and compression-aware redundant storage.
 **In development:** Files operations, version history, verified redundant copies,
 and the core individual-file recovery service are implemented. Downloads do not
 automatically repair missing primary files. See the [Files API handoff](docs/files-api.md)
-for current behavior, tests, and open decisions. Account session APIs and partial
-dashboard storage/system reporting are integrated. Final quota accounting/budget decisions, dashboard protection
-and compression summaries, frontend integration, and public HTTPS deployment
-remain unfinished.
+for current behavior, tests, and open decisions. Account session APIs, quota
+enforcement and dashboard reporting are integrated. The deployment quota budget,
+frontend integration and public HTTPS deployment remain unfinished.
 
 ## Local development
 
@@ -47,8 +46,8 @@ setting up a clone; generate migrations when changing models.
 | `files`     | Ownership, real file/folder paths, browsing, uploads, downloads and file operations. |
 | `versions`  | Linear history, xdelta3 reverse deltas and verified historical reconstruction.       |
 | `storage`   | Compression selection, redundant copies, verification and current-file recovery.     |
-| `quotas`    | Quota assignment, usage and upload/replacement enforcement; accounting provisional.                                  |
-| `dashboard` | Whole-NAS summaries and separate system metrics; partially implemented.              |
+| `quotas`    | Quota assignment, logical retained-version usage and upload/replacement enforcement. |
+| `dashboard` | Whole-NAS protection, compression, filesystem and separate system metrics. |
 
 These are the six agreed custom apps. `config` is the Django project package.
 See [architecture](docs/architecture.md) for responsibilities and constraints.
@@ -76,22 +75,24 @@ deployment validation remain unfinished. The `/api/auth/*` paths in
 Quota assignment, usage reporting at `GET /api/me/quota/`, and upload/replacement
 enforcement are integrated on this branch. Configure an explicit budget and assign
 local quotas before seeding or uploading; see [local quota setup](docs/DATABASE_SETUP.md#quota-setup).
-Final quota accounting and the deployment budget still need team confirmation.
+Logical full-version accounting was approved on 2026-11-25. The deployment budget
+still needs confirmation.
 
-## Dashboard API — work in progress
+## Dashboard API
 
 The dashboard currently exposes two session-authenticated routes:
 
 | Method | Endpoint | Current behavior |
 | ------ | -------- | ---------------- |
-| `GET` | `/api/dashboard/` | Filesystem usage for configured primary and redundancy paths. |
-| `GET` | `/api/dashboard/system/` | CPU usage, memory usage and elapsed time since the monitoring module initialized. |
+| `GET` | `/api/dashboard/` | Whole-NAS protection, compression and filesystem usage; unprotected preview restricted to the signed-in user. |
+| `GET` | `/api/dashboard/system/` | CPU, RAM, server uptime and monitoring-module uptime. |
 
 Filesystem usage measures the containing filesystem, not each directory; paths on
 one filesystem can report identical capacity figures. Protection and compression
-statistics remain unimplemented and return `null` with `not_implemented` status.
-Personal quota reporting is unfinished. These routes do not establish production
-or frontend readiness.
+use current active files and their verified redundant copies. The personal quota
+is reported separately through `GET /api/me/quota/`. The whole-NAS integrity
+check remains unmeasured. See [dashboard and quota API](docs/dashboard-quota-api.md)
+for fields and calculation rules; staging/browser verification remains pending.
 
 The views and routes live in the `dashboard` app; `accounts` owns authentication
 and account information. The six-app responsibility boundary above remains the
@@ -145,7 +146,7 @@ claim every feature is finished or deployed.
   If any included file has used its allowance, restoring the whole folder is
   blocked. IDs, history, copies and retained
   quota usage stay unchanged. See [API details](docs/files-api.md).
-- Cancel Upload effects, replacement preconditions, quota accounting, ZIP limits,
+- Cancel Upload effects, replacement preconditions, ZIP limits,
   and retained-data policies still have open details. Additional routes need a
   scope revision; historical rollback and a trash/purge API are not approved here.
 
@@ -161,8 +162,8 @@ Design evidence and the 98-frame inventory are in [Files design](docs/files-desi
   smaller; otherwise keep an uncompressed copy. Verify original-byte SHA-256
   before marking content protected. Version deltas remain Zstandard-compressed.
 - Four application users receive equal quarters of an allocatable budget; its
-  size and accounting basis remain open. Current files, history and retained
-  deleted files count toward quotas.
+  size remains open. Quotas count logical full-version sizes, including history
+  and deleted-retained files.
 - Public HTTPS access is core. SSH and MySQL stay private; the ingress route is
   undecided. Operators prepare disks and mounts outside the Arca UI.
 

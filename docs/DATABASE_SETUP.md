@@ -52,8 +52,19 @@ per user, for up to four existing users. Existing quotas are preserved, not rese
 Run it before seeding files. Without a quota, writes return an actionable
 `quota_not_configured` error instead of silently bypassing enforcement.
 
-The incoming quota implementation sums retained `FileVersion.size_bytes`,
-including current versions and deleted-but-retained files. This is logical
-full-version byte accounting, not compressed disk usage. The team's final
-byte-accounting basis and allocatable budget still need confirmation; this merge
-does not ratify either choice.
+The approved quota accounting (2026-11-25) sums retained
+`FileVersion.size_bytes`, including current versions and deleted-but-retained
+files. Redundant copies and compressed delta sizes are not charged separately.
+The deployment budget remains undecided.
+
+Before staging, verify the four intended application accounts against the
+configured budget using the read-only check:
+
+```bash
+.venv/bin/python manage.py assign_quotas --check USER1 USER2 USER3 USER4
+```
+
+Replace the placeholders with the intended application usernames. A mismatch,
+missing quota, inactive account or extra quota holder causes the check to fail.
+Existing quota limits are preserved. Do not run assignment blindly on a database
+containing separate administrative accounts.

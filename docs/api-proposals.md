@@ -16,6 +16,12 @@ below are not implemented. `psutil==7.2.2` is now in `requirements.txt`.
 See the [README's current API summaries](../README.md#authentication-api)
 for implemented behavior and remaining integration work.
 
+Implementation update 2026-11-25: the approved dashboard and quota behavior
+is documented in [dashboard and quota API](dashboard-quota-api.md). The draft
+fields and examples below are historical proposals; the current response
+retains the implemented field names. Logical full-version quota accounting
+is approved; the actual allocatable budget is still open.
+
 Dashboard/account/quota route names, response schemas, sampling and refresh
 choices below remain proposed unless separately marked agreed. JSON examples
 are synthetic mockup data. Later confirmed search, deletion, compression and

@@ -22,8 +22,9 @@ in the [README](../README.md#files-development-reference--agreed-2026-10-13).
 
 The current deployment has four application users with equal fixed quotas:
 each receives one quarter of the configured allocatable storage budget. The
-budget, exact quota size, and byte-accounting basis have not yet been specified.
-Quotas include current files, retained history, and deleted-but-retained files.
+budget and exact quota size have not yet been specified. Confirmed 2026-11-25:
+quotas count the full logical size of every retained file version, including
+current files, history and deleted-but-retained files.
 
 Confirmed 2026-10-09: the dashboard shows whole-NAS totals, with the logged-in
 user's personal quota shown separately. Aggregate totals do not grant access to
@@ -126,6 +127,13 @@ implementation sums retained logical full-version sizes; the team's final
 accounting basis and deployment budget remain unconfirmed. Dashboard
 protection/compression aggregates remain incomplete.
 
+Implementation update, 2026-11-25: dashboard protection and compression now
+aggregate active current files using recorded verification and copy availability.
+Server uptime is returned separately from process uptime. Whole-NAS integrity
+check results remain unmeasured. Personal quota uses the existing account-scoped
+endpoint; logical version-size accounting is approved and the budget remains
+unresolved. See [dashboard and quota API](dashboard-quota-api.md).
+
 Dashboard schemas and collection behavior remain [API proposals](api-proposals.md);
 reviewing those designs does not authorize implementation.
 
@@ -133,7 +141,7 @@ reviewing those designs does not authorize implementation.
 | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `accounts`        | Application users, login/logout, current-user information, and account administration for the fixed four-user deployment.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `files`           | File/folder metadata and ownership; browsing, search, filtering, upload/download, rename, move, and delete; keep primary files/directories and metadata consistent.                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `quotas`          | Four equal fixed limits, usage and remaining allowance, and enforcement shared by storage-changing operations. Include current files, retained versions, and deleted-but-retained files; accounting basis remains undecided.                                                                                                                                                                                                                                                                                                                                          |
+| `quotas`          | Four equal fixed limits, usage and remaining allowance, and enforcement shared by storage-changing operations. Include current files, retained versions, and deleted-but-retained files; logical full-version accounting approved 2026-11-25.                                                                                                                                                                                                                                                                                                                                          |
 | `versions`        | Linear version metadata, xdelta3 delta generation/application, lossless compression after delta generation, decompression before application, historical download/reconstruction/restoration, and SHA-256 validation of actual reconstructed file bytes. Reuse compression primitives. Latest complete primary file plus reverse deltas agreed 2026-10-23; Zstandard initially selected 2026-10-26 for post-delta compression; historical restoration semantics remain undecided.                                                                                     |
 | `storage`         | Configured primary/secondary paths and capacity checks, including processing space; selective-compression decision logic (compare actual Zstandard candidate sizes with original sizes, retain compressed only when strictly smaller, otherwise retain uncompressed); reusable lossless compression/decompression functions; redundant-copy creation and metadata, protection/verification state, SHA-256 integrity checks, and current-file recovery. Zstandard initially selected 2026-10-26; keep-if-smaller and SHA-256 verification rule reconfirmed 2026-10-31. |
 | `dashboard`       | Whole-NAS storage/protection/compression statistics, integrity summaries, root greeting/status message, two main protection layouts, and authorized unprotected-file preview. Personal quota comes from `quotas` separately. The separate proposed CPU/RAM/uptime endpoint belongs here; field names, metrics collection, caching, and refresh intervals remain proposed.                                                                                                                                                                                             |

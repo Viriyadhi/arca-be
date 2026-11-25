@@ -211,9 +211,22 @@ The development team and NAS users are separate concepts.
 
 Confirmed 2026-10-09: the current deployment has four application users with
 equal fixed quotas: each receives one quarter of the configured allocatable
-storage budget. The budget, exact quota size, and byte-accounting basis are
-not yet specified. Quotas include current files, retained history, and
+storage budget. The budget and exact quota size are not yet specified.
+Quotas include current files, retained history, and
 deleted-but-retained files. This is logical allocation, not disk partitions.
+
+Confirmed 2026-11-25: retain logical full-version-size accounting: sum the
+original byte sizes of every retained version, including deleted files.
+Redundant copies and compressed delta sizes are not charged separately.
+Verify the four intended accounts and equal assignments against an approved
+budget without silently resetting existing limits. The budget remains open.
+Dashboard totals cover active current files across the NAS. Protection uses
+the existing recorded-verification and copy-availability checks. Compression
+savings and ratio use the same protected originals and current redundant
+copies. Report unknown measurements as unavailable; use file counts for
+protection state. The preview is restricted to the signed-in owner's files.
+Return actual server uptime alongside existing process uptime. Whole-NAS
+integrity check results remain unmeasured; no periodic scan is approved.
 Storage capacity is fixed. Disk administration (formatting, mounting,
 partitioning, or adding/removing disks through the Arca UI) is out of scope
 for now. Initial server storage setup remains an operator responsibility;
@@ -960,7 +973,7 @@ app, model or migration and does not authorize frontend or live data changes.
 
 Cancel Upload effects on already accepted files remain unresolved.
 Response schemas, replacement preconditions/failure handling,
-quota accounting, storage-bar scope, and ZIP limits remain open where not
+quota budget, storage-bar scope, and ZIP limits remain open where not
 explicitly agreed.
 Supporting account/quota/dashboard routes and detailed implementation examples
 retain their existing proposal status. Extra Files-page actions or route changes
