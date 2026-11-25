@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Arca API",
-    "description": "# Arca implemented API\nReviewed against local source on 2026-11-18. This collection documents implemented behavior, not approval of additional product features. JSON response examples use sample data. Non JSON responses are shown as JSON documentation summaries marked documentation_only. No credentials or cookies are included.\n\nRun the collection folders in order for the seeded local dataset. Folder creation and file-changing requests are skipped unless allow_mutations=true. They create their own disposable folder/files. Logout is last.\n\nPostman has its own cookie jar: a browser admin login is not a Postman login. Anonymous GET /api/csrf/ obtains a CSRF cookie without creating an authenticated session, POST /api/login/ signs in, and scripts send the current cookie as X-CSRFToken for unsafe methods. Login rotates this cookie. Do not disable cookies. The existing admin login remains available.\n\nCurrent limits: quota reporting/enforcement are integrated, but final budget/accounting decisions remain open; dashboard protection/compression metrics are not_implemented; no trash, purge or historical rollback API. Folder rename/move and recoverable deletion/group restore are implemented. Assign a local quota before seeding or uploading; see docs/DATABASE_SETUP.md. Deleted-file restore is provisionally once per file lifetime.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nJSON data examples were checked against a disposable test database and use test fixtures. Dashboard numbers remain sample values; private server paths and credentials are not exported.\n\nBrowsing revision agreed 2026-11-08: Browse Root and Browse Folder use GET /api/folders/ with optional folder_id and return both immediate folders and files. GET parent_id is rejected with 400; POST parent_id and metadata parent_id are unchanged. File-specific search, filtering and sorting remain on /api/files/.",
+    "description": "# Arca implemented API\nReviewed against local source on 2026-11-18. This collection documents implemented behavior, not approval of additional product features. JSON response examples use sample data. Non JSON responses are shown as JSON documentation summaries marked documentation_only. No credentials or cookies are included.\n\nRun the collection folders in order for the seeded local dataset. Folder creation and file-changing requests are skipped unless allow_mutations=true. They create their own disposable folder/files. Logout is last.\n\nPostman has its own cookie jar: a browser admin login is not a Postman login. Anonymous GET /api/csrf/ obtains a CSRF cookie without creating an authenticated session, POST /api/login/ signs in, and scripts send the current cookie as X-CSRFToken for unsafe methods. Login rotates this cookie. Do not disable cookies. The existing admin login remains available.\n\nCurrent limits: quota reporting/enforcement are integrated, but the deployment budget remains open; logical full-version accounting is approved; dashboard protection/compression metrics are implemented, and whole-NAS integrity check results remain unmeasured; no trash, purge or historical rollback API. Folder rename/move and recoverable deletion/group restore are implemented. Assign a local quota before seeding or uploading; see docs/DATABASE_SETUP.md. Deleted-file restore is provisionally once per file lifetime.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nJSON data examples were checked against a disposable test database and use test fixtures. Dashboard numbers remain sample values; private server paths and credentials are not exported.\n\nBrowsing revision agreed 2026-11-08: Browse Root and Browse Folder use GET /api/folders/ with optional folder_id and return both immediate folders and files. GET parent_id is rejected with 400; POST parent_id and metadata parent_id are unchanged. File-specific search, filtering and sorting remain on /api/files/.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {
@@ -275,6 +275,109 @@
               ],
               "cookie": [],
               "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Personal Quota",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/me/quota/",
+            "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Quota usage and remaining allowance are consistent\", function () { const data = pm.response.json(); pm.expect(data.remaining_bytes).to.equal(Math.max(data.limit_bytes - data.used_bytes, 0)); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Personal Quota",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"limit_bytes\": 10000000,\n  \"used_bytes\": 250000,\n  \"remaining_bytes\": 9750000\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Not configured",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"code\": \"quota_not_configured\",\n  \"detail\": \"Your storage quota has not been configured. Contact the administrator.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unavailable",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Your storage quota is temporarily unavailable.\"\n}",
               "_postman_previewlanguage": "json"
             }
           ]
@@ -2684,7 +2787,7 @@
     },
     {
       "name": "Dashboard",
-      "description": "Current implemented metrics only. Quotas and protection/compression aggregation remain unfinished.",
+      "description": "Whole-NAS protection, compression and filesystem metrics, plus separate CPU, RAM and uptime.",
       "item": [
         {
           "name": "Storage Summary",
@@ -2692,7 +2795,7 @@
             "method": "GET",
             "header": [],
             "url": "{{base_url}}/api/dashboard/",
-            "description": "Reports containing-filesystem usage for primary/redundancy paths, not directory sizes. Paths on the same filesystem can show identical totals. Missing paths return available=false with null byte metrics.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+            "description": "Whole-NAS active-file protection and compression, containing-filesystem disk usage and up to three owner-only unprotected preview entries. Unknown measurements are null with unavailable status. Integrity check results are not measured. Authentication required."
           },
           "event": [
             {
@@ -2701,7 +2804,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "if (pm.response.code === 200) pm.test(\"Response contains storage\", function () { pm.expect(pm.response.json()).to.have.property(\"storage\"); });"
+                  "if (pm.response.code === 200) pm.test(\"Response contains storage\", function () { pm.expect(pm.response.json()).to.have.property(\"storage\"); });",
+                  "if (pm.response.code === 200) pm.test(\"Protection and compression totals are consistent\", function () { const data = pm.response.json(); pm.expect(data.scope).to.equal(\"nas\"); if (data.protection.status === \"ok\") { pm.expect(data.protection.protected_bytes + data.protection.unprotected_bytes).to.equal(data.protection.total_bytes); pm.expect(data.compression.original_bytes - data.compression.redundancy_bytes).to.equal(data.compression.space_saved_bytes); pm.expect(data.unprotected.preview.length).to.be.at.most(3); } else { pm.expect(data.protection.status).to.equal(\"unavailable\"); pm.expect(data.protection.percentage).to.equal(null); } });"
                 ]
               }
             }
@@ -2713,7 +2817,7 @@
                 "method": "GET",
                 "header": [],
                 "url": "{{base_url}}/api/dashboard/",
-                "description": "Reports containing-filesystem usage for primary/redundancy paths, not directory sizes. Paths on the same filesystem can show identical totals. Missing paths return available=false with null byte metrics.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+                "description": "Whole-NAS active-file protection and compression, containing-filesystem disk usage and up to three owner-only unprotected preview entries. Unknown measurements are null with unavailable status. Integrity check results are not measured. Authentication required."
               },
               "status": "OK",
               "code": 200,
@@ -2724,7 +2828,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"generated_at\": \"2026-11-07T10:01:26.146286+00:00\",\n  \"storage\": {\n    \"primary\": {\n      \"configured\": true,\n      \"available\": true,\n      \"path\": \"/example/local/primary\",\n      \"total_bytes\": 1000000,\n      \"used_bytes\": 250000,\n      \"free_bytes\": 750000,\n      \"used_percent\": 25.0\n    },\n    \"redundancy\": {\n      \"configured\": true,\n      \"available\": true,\n      \"path\": \"/example/local/redundancy\",\n      \"total_bytes\": 1000000,\n      \"used_bytes\": 250000,\n      \"free_bytes\": 750000,\n      \"used_percent\": 25.0\n    }\n  },\n  \"protection\": {\n    \"percentage\": null,\n    \"protected_bytes\": null,\n    \"unprotected_bytes\": null,\n    \"status\": \"not_implemented\"\n  },\n  \"compression\": {\n    \"original_bytes\": null,\n    \"redundancy_bytes\": null,\n    \"space_saved_bytes\": null,\n    \"ratio\": null,\n    \"status\": \"not_implemented\"\n  }\n}",
+              "body": "{\n  \"scope\": \"nas\",\n  \"generated_at\": \"2026-11-07T10:01:26.146286+00:00\",\n  \"message\": \"Hello, asep. 1 file needs attention.\",\n  \"storage\": {\n    \"primary\": {\n      \"configured\": true,\n      \"available\": true,\n      \"path\": \"/example/local/primary\",\n      \"total_bytes\": 1000000,\n      \"used_bytes\": 250000,\n      \"free_bytes\": 750000,\n      \"used_percent\": 25\n    },\n    \"redundancy\": {\n      \"configured\": true,\n      \"available\": true,\n      \"path\": \"/example/local/redundancy\",\n      \"total_bytes\": 1000000,\n      \"used_bytes\": 250000,\n      \"free_bytes\": 750000,\n      \"used_percent\": 25\n    }\n  },\n  \"state\": \"needs_attention\",\n  \"protection\": {\n    \"total_bytes\": 200,\n    \"percentage\": 70,\n    \"protected_bytes\": 140,\n    \"unprotected_bytes\": 60,\n    \"total_file_count\": 3,\n    \"protected_file_count\": 2,\n    \"unprotected_file_count\": 1,\n    \"status\": \"ok\"\n  },\n  \"compression\": {\n    \"original_bytes\": 140,\n    \"redundancy_bytes\": 90,\n    \"space_saved_bytes\": 50,\n    \"ratio\": 1.556,\n    \"status\": \"ok\"\n  },\n  \"unprotected\": {\n    \"global_file_count\": 1,\n    \"accessible_file_count\": 1,\n    \"preview\": [\n      {\n        \"id\": 3,\n        \"name\": \"sample.txt\",\n        \"extension\": \"txt\",\n        \"size_bytes\": 60,\n        \"verification_status\": \"missing\"\n      }\n    ]\n  },\n  \"integrity\": {\n    \"last_completed_at\": null,\n    \"last_result\": null,\n    \"error_count\": null,\n    \"status\": \"not_measured\"\n  }\n}",
               "_postman_previewlanguage": "json"
             },
             {
@@ -2733,7 +2837,7 @@
                 "method": "GET",
                 "header": [],
                 "url": "{{base_url}}/api/dashboard/",
-                "description": "Reports containing-filesystem usage for primary/redundancy paths, not directory sizes. Paths on the same filesystem can show identical totals. Missing paths return available=false with null byte metrics.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+                "description": "Whole-NAS active-file protection and compression, containing-filesystem disk usage and up to three owner-only unprotected preview entries. Unknown measurements are null with unavailable status. Integrity check results are not measured. Authentication required."
               },
               "status": "Forbidden",
               "code": 403,
@@ -2755,7 +2859,7 @@
             "method": "GET",
             "header": [],
             "url": "{{base_url}}/api/dashboard/system/",
-            "description": "CPU, RAM and seconds since monitoring module initialization (process uptime, not machine uptime). Collection errors return 503. No cache/polling contract is implemented.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+            "description": "CPU, RAM, server uptime since OS boot and existing monitoring-module uptime. Collection errors return HTTP 503."
           },
           "event": [
             {
@@ -2764,7 +2868,8 @@
                 "type": "text/javascript",
                 "exec": [
                   "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
-                  "if (pm.response.code === 200) pm.test(\"Response contains system\", function () { pm.expect(pm.response.json()).to.have.property(\"system\"); });"
+                  "if (pm.response.code === 200) pm.test(\"Response contains system\", function () { pm.expect(pm.response.json()).to.have.property(\"system\"); });",
+                  "if (pm.response.code === 200) pm.test(\"Server uptime is nonnegative\", function () { pm.expect(pm.response.json().system.uptime_seconds).to.be.at.least(0); });"
                 ]
               }
             }
@@ -2776,7 +2881,7 @@
                 "method": "GET",
                 "header": [],
                 "url": "{{base_url}}/api/dashboard/system/",
-                "description": "CPU, RAM and seconds since monitoring module initialization (process uptime, not machine uptime). Collection errors return 503. No cache/polling contract is implemented.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+                "description": "CPU, RAM, server uptime since OS boot and existing monitoring-module uptime. Collection errors return HTTP 503."
               },
               "status": "OK",
               "code": 200,
@@ -2787,7 +2892,7 @@
                 }
               ],
               "cookie": [],
-              "body": "{\n  \"generated_at\": \"2026-11-06T00:00:00+00:00\",\n  \"system\": {\n    \"cpu_percent\": 12.0,\n    \"ram_used_bytes\": 8000000,\n    \"ram_total_bytes\": 32000000,\n    \"ram_percent\": 25.0,\n    \"process_uptime_seconds\": 60\n  }\n}",
+              "body": "{\n  \"scope\": \"nas\",\n  \"generated_at\": \"2026-11-06T00:00:00+00:00\",\n  \"system\": {\n    \"cpu_percent\": 12,\n    \"ram_used_bytes\": 8000000,\n    \"ram_total_bytes\": 32000000,\n    \"ram_percent\": 25,\n    \"process_uptime_seconds\": 60,\n    \"uptime_seconds\": 86400\n  }\n}",
               "_postman_previewlanguage": "json"
             },
             {
@@ -2796,7 +2901,7 @@
                 "method": "GET",
                 "header": [],
                 "url": "{{base_url}}/api/dashboard/system/",
-                "description": "CPU, RAM and seconds since monitoring module initialization (process uptime, not machine uptime). Collection errors return 503. No cache/polling contract is implemented.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+                "description": "CPU, RAM, server uptime since OS boot and existing monitoring-module uptime. Collection errors return HTTP 503."
               },
               "status": "Forbidden",
               "code": 403,

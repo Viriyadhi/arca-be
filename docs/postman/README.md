@@ -1,9 +1,9 @@
 # Arca API in Postman
 
-Implementation reference updated on 2026-11-12. This collection covers the
+Implementation reference updated on 2026-11-25. This collection covers the
 implemented account, folder, file, version and dashboard endpoints. It adds no
-backend routes. Quota reporting/enforcement are integrated; final accounting/budget decisions
-and complete dashboard summaries remain unfinished.
+backend routes. Dashboard summaries and personal quota reporting are integrated.
+The deployment budget and whole-NAS integrity check remain open.
 
 ## Files
 
@@ -17,7 +17,7 @@ postman/
     └── upload-v2.txt
 ```
 
-The collection contains 33 requests in seven folders, with descriptions, request
+The collection contains 34 requests in seven folders, with descriptions, request
 bodies, sample responses and response checks. The saved examples use fictional
 demo data. The environment leaves the password and CSRF token empty, and the
 upload samples contain fictional demonstration text.
@@ -61,7 +61,7 @@ that extra agent selection. See [Postman's agent documentation](https://learning
 For a full Collection Runner run, keep this order. With `allow_mutations=false`
 (the default), the seven folder-changing requests and eight file-changing requests
 are skipped. Their individual pre-request scripts enforce this setting.
-The remaining 18 requests sign in, browse/download data, read metrics and sign out. Logout ends
+The remaining 19 requests sign in, browse/download data, read metrics and sign out. Logout ends
 the session, so sign in again before sending more authenticated requests.
 
 Browsing assumes you ran `seed_demo --username asep` successfully. **Browse
@@ -223,10 +223,12 @@ check the exact root Home breadcrumb and selected Documents breadcrumb IDs
 while retaining the existing file/ZIP ID capture.
 
 The dashboard measures containing filesystems, so primary/redundancy paths on
-the same disk can report identical totals. Its protection/compression aggregate
-fields remain `null` with `not_implemented` status. It does not yet report quota
-usage. The separate implemented `GET /api/me/quota/` route is not included
-in this collection. Historical rollback, trash listing and purge are not included.
+the same disk can report identical totals. Its protection and compression
+statistics use active current files across the NAS. Preview entries belong to
+the signed-in user. Personal quota uses the separate `GET /api/me/quota/` route.
+See [dashboard and quota API](../dashboard-quota-api.md) for calculation rules,
+unavailable values and response fields. Historical rollback, trash listing
+and purge are not included.
 
 ## Errors and troubleshooting
 
