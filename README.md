@@ -68,6 +68,12 @@ Keep the session cookie for subsequent requests. State-changing requests,
 including login and logout, require a valid CSRF cookie and token. Login rotates
 the token; subsequent requests must use the updated value.
 
+After five failed logins for the same account name and client IP within five
+minutes, `POST /api/login/` returns HTTP 429 with `Retry-After` in seconds until
+the window expires. Normal incorrect credentials still return HTTP 401. The API
+uses the address supplied by the server as `REMOTE_ADDR`; deployments behind a
+proxy need to verify how the real client address is passed before public access.
+
 The API CSRF bootstrap is available; frontend session/cookie integration and
 deployment validation remain unfinished. The `/api/auth/*` paths in
 [API proposals](docs/api-proposals.md) are older proposals, not route aliases.

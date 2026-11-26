@@ -8,6 +8,8 @@ from typing import Any
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 
+from .models import LoginAttemptWindow
+
 
 class AccountApiTests(TestCase):
     # Django's dynamic test client needs django-stubs to infer response types.
@@ -32,6 +34,7 @@ class AccountApiTests(TestCase):
         )
         self.assertEqual(result.status_code, 403)
         self.assertNotIn("_auth_user_id", self.client.session)
+        self.assertFalse(LoginAttemptWindow.objects.exists())
 
     def test_login_rejects_untrusted_origin_even_with_token(self):
         result = self.client.post(
@@ -101,6 +104,36 @@ class AccountApiTests(TestCase):
         )
         self.assertEqual(result.status_code, 401)
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_login_returns_retry_after_when_the_username_and_ip_are_blocked(self):
+        headers = self.csrf_headers()
+        for _ in range(5):
+            result = self.client.post(
+                "/api/login/",
+                {"username": "reviewer", "password": "incorrect"},
+                content_type="application/json",
+                **headers,
+            )
+            self.assertEqual(result.status_code, 401)
+
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+            **headers,
+        )
+        self.assertEqual(result.status_code, 429)
+        self.assertTrue(0 < int(result["Retry-After"]) <= 300)
+        self.assertNotIn("_auth_user_id", self.client.session)
+
+        result = self.client.post(
+            "/api/login/",
+            {"username": "reviewer", "password": "test-password"},
+            content_type="application/json",
+            REMOTE_ADDR="127.0.0.2",
+            **headers,
+        )
+        self.assertEqual(result.status_code, 200)
 
     def test_inactive_account_cannot_log_in(self):
         self.owner.is_active = False

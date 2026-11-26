@@ -1,9 +1,11 @@
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import login, logout
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
+
+from .limit import authenticate_with_limit
 
 
 @api_view(["GET"])
@@ -37,11 +39,13 @@ def login_view(request):
             status=status.HTTP_400_BAD_REQUEST,
         )
 
-    user = authenticate(
-        request,
-        username=username,
-        password=password,
-    )
+    user, retry_after = authenticate_with_limit(request, username, password)
+    if retry_after is not None:
+        return Response(
+            {"detail": "Too many failed login attempts. Try again later."},
+            status=status.HTTP_429_TOO_MANY_REQUESTS,
+            headers={"Retry-After": str(retry_after)},
+        )
 
     if user is None:
         return Response(

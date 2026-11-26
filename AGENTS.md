@@ -953,6 +953,12 @@ rotation, and CSRF enforcement. Frontend/Postman bootstrap should use this API
 instead of depending on `/admin/login/`. Cross-origin configuration remains a
 separate integration decision.
 
+Confirmed 2026-11-26: limit `POST /api/login/` to five failures per username
+and client IP in a five-minute window. Block further attempts with HTTP 429
+and `Retry-After`; successful authentication resets the count. Use a shared
+counter across workers. Trusted proxy address handling still needs deployment
+verification.
+
 Confirmed 2026-11-07, revised 2026-11-08: keep listing responses lean without
 a top-level `context` envelope. `GET /api/folders/` returns three top-level arrays:
 `breadcrumbs`, `folders` and `files`. Root breadcrumbs are exactly
