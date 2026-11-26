@@ -29,7 +29,7 @@ def authenticate_with_limit(request, username, password):
         algorithm="sha256",
     ).hexdigest()
 
-    # Finish any competing inserts before taking the row lock for authentication.
+    # Resolve competing inserts before locking the counter row.
     LoginAttemptWindow.objects.get_or_create(
         pk=key,
         defaults={"expires_at": timezone.now()},
