@@ -868,6 +868,8 @@ def list_files(
     folder_id: int | None = None,
     search: str = "",
     ordering: str = "name",
+    *,
+    all_folders: bool = False,
 ) -> QuerySet:
     get_user_storage_root(owner)
 
@@ -905,7 +907,7 @@ def list_files(
         ).filter(
             search_name__contains=search_text,
         )
-    else:
+    elif not all_folders:
         if folder_id is not None:
             get_folder(owner, folder_id)
 

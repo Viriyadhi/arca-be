@@ -144,6 +144,10 @@ to navigate; for Home's `null` ID, omit `folder_id`. A display path such as
 `/Documents/University` is readable metadata, not the navigation input.
 A nonblank filename search on `/api/files/` still covers the owner's active
 files across all folders, even when `folder_id` is supplied.
+`GET /api/files/?protection=unprotected&all_folders=true` lists the signed-in
+owner's active unprotected files across all folders. Omit `folder_id` in this
+mode. An optional `search` narrows the results by name. Omitting
+`all_folders` or using `false` preserves the existing behavior.
 
 ### Metadata
 

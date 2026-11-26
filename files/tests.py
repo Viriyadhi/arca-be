@@ -174,6 +174,32 @@ class FilesApiTests(StorageTestCase):
             self.client.get("/api/files/", {"protection": "protected"}).status_code, 400
         )
 
+    def test_all_folders_unprotected_only_includes_owned_active_files(self):
+        folder = create_folder(self.owner, "Documents")
+        nested = self.upload("nested-match.txt", folder=folder)
+        root = self.upload("a-root.txt")
+        deleted = self.upload("deleted.txt", folder=folder)
+        delete_file(self.owner, deleted.pk)
+        protected = self.upload("protected.txt", folder=folder)
+        protect_file(self.owner, protected.pk)
+        self.upload("private.txt", owner=self.other)
+        params = {"protection": "unprotected", "all_folders": "true"}
+        response = self.client.get("/api/files/", params)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [(file["id"], file["path"]) for file in response.json()["files"]],
+            [(root.pk, "/a-root.txt"), (nested.pk, "/Documents/nested-match.txt")],
+        )
+        narrowed = self.client.get("/api/files/", {**params, "search": "match"})
+        self.assertEqual([file["id"] for file in narrowed.json()["files"]], [nested.pk])
+        for invalid in (
+            {**params, "folder_id": folder.pk},
+            {"all_folders": "true"},
+            {**params, "all_folders": "yes"},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(self.client.get("/api/files/", invalid).status_code, 400)
+
     def test_folders_are_case_sensitive_and_breadcrumbs_work(self):
         upper = create_folder(self.owner, "Documents")
         lower = create_folder(self.owner, "documents")

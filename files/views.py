@@ -649,6 +649,16 @@ def files_view(request):
     search_text = request.GET.get("search", "")
     ordering = request.GET.get("ordering", "name")
     requested_folder = request.GET.get("folder_id")
+    all_folders = request.GET.get("all_folders", "false")
+    if all_folders not in {"true", "false"}:
+        return JsonResponse({"error": "Use true or false for all_folders."}, status=400)
+    if all_folders == "true" and (
+        requested_folder is not None or protection_filter != "unprotected"
+    ):
+        return JsonResponse(
+            {"error": "Use all_folders=true only with protection=unprotected and no folder_id."},
+            status=400,
+        )
     folder_id = None
 
     if requested_folder is not None:
@@ -668,6 +678,7 @@ def files_view(request):
             folder_id,
             search=search_text,
             ordering=ordering,
+            all_folders=all_folders == "true",
         )
         paths = ResponsePaths(user)
         file_items = _file_listing_items(
