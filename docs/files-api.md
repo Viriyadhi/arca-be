@@ -222,8 +222,9 @@ space beyond the final compressed copy size.
 ## Downloads and recovery
 
 Current, ZIP and historical downloads do not repair or recreate missing primary
-content. Missing primary bytes fail the request without modifying primary,
-redundant-copy or version metadata. Download-triggered recovery is not approved.
+content. Missing primary bytes or an unresolved replacement fail with HTTP
+`503` without changing stored bytes or metadata. Current and ZIP downloads
+also return `503` if the opened file's size differs from the saved size.
 
 The core individual-file recovery service remains available internally. It
 checks SHA-256 and size before publishing recovered bytes and never overwrites
