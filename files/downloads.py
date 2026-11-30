@@ -18,6 +18,7 @@ from storage.capacity import ensure_available_space
 
 from .models import File, Folder
 from .services import (
+    ensure_replacement_resolved,
     get_file,
     get_file_path,
     get_folder,
@@ -48,8 +49,11 @@ def open_file_for_download(
                 raise PermissionDenied("The account is unavailable.") from None
 
             stored_file = get_file(locked_owner, file_id)
+            ensure_replacement_resolved(locked_owner, file_id)
             path = get_file_path(locked_owner, stored_file)
             contents = path.open("rb")
+            if os.fstat(contents.fileno()).st_size != stored_file.size_bytes:
+                raise ValueError("The primary file does not match its saved size.")
 
         opened = contents
         contents = None

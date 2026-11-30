@@ -14,7 +14,12 @@ from django.http import FileResponse, JsonResponse
 from django.views.decorators.http import require_GET
 
 from files.responses import ResponsePaths
-from files.services import get_file, get_file_path, get_user_storage_root
+from files.services import (
+    ensure_replacement_resolved,
+    get_file,
+    get_file_path,
+    get_user_storage_root,
+)
 from storage.capacity import is_storage_full
 
 from .service import list_file_versions, prepare_version_download
@@ -112,6 +117,7 @@ def file_version_download_view(request, file_id, version_id):
                         {"version_id": "Version not found for this file."}
                     )
 
+                ensure_replacement_resolved(locked_owner, file_id)
                 user_root = get_user_storage_root(locked_owner)
                 workspace = Path(
                     cleanup.enter_context(

@@ -7,7 +7,7 @@ import sys
 from contextlib import AbstractContextManager
 from hashlib import file_digest, sha256
 from pathlib import Path
-from tempfile import NamedTemporaryFile, mkdtemp
+from tempfile import NamedTemporaryFile
 from typing import cast
 
 from django.conf import settings
@@ -30,10 +30,13 @@ from storage.capacity import SpaceCheckedWriter, ensure_available_space
 from versions.models import FileVersion
 from versions.service import (
     create_initial_version,
+    get_current_version,
+    get_version_delta_paths,
     prepare_replacement_delta,
     record_replacement_version,
 )
 
+from . import replacement_journal
 from .models import File, Folder
 
 logger = logging.getLogger(__name__)
@@ -651,6 +654,11 @@ def delete_folder(owner: AbstractBaseUser | AnonymousUser, folder_id: int) -> Fo
                     owner_id=owner.pk, folder_id__in=folder_ids, deleted_at__isnull=True
                 )
             )
+            pending_ids = replacement_journal.pending_file_ids(locked_owner.pk)
+            if pending_ids:
+                for stored_file in files:
+                    if stored_file.pk in pending_ids:
+                        _settle_file_replacement(locked_owner, stored_file)
             old_path = get_folder_path(locked_owner, root)
             _check_folder_tree(locked_owner, root, folders, files, old_path)
             new_path = get_deleted_folder_path(locked_owner, root)
@@ -1162,54 +1170,25 @@ def upload_file(
             logger.exception("Could not remove the temporary upload file.")
 
 
-def _cleanup_file_replacement(
-    owner: AbstractBaseUser,
-    file_id: int,
-    backup_directory: Path,
-    new_version_id: int | None,
-    relative_delta_path: str | None,
-    new_file_stat: os.stat_result,
-    file_replaced: bool,
-) -> None:
-    with cast(
-        AbstractContextManager[None],
-        transaction.atomic(durable=True),
-    ):
+def ensure_replacement_resolved(owner: AbstractBaseUser, file_id: int) -> None:
+    """Read-only consistency check while the owner is locked for download or backup."""
+    record = replacement_journal.for_file(owner.pk, file_id)
+    if record is not None:
+        stored_file = get_file(owner, file_id)
+        record.verify_read(get_file_path(owner, stored_file))
+
+
+def _settle_file_replacement(owner: AbstractBaseUser, stored_file: File) -> None:
+    record = replacement_journal.for_file(owner.pk, stored_file.pk, cleanup=True)
+    if record is not None:
+        record.settle(_get_current_file_storage_path(owner, stored_file))
+
+
+def _cleanup_file_replacement(owner: AbstractBaseUser, file_id: int) -> None:
+    with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
         get_user_model()._default_manager.select_for_update().get(pk=owner.pk)
-
-        replacement_saved = FileVersion.objects.filter(
-            pk=new_version_id,
-            file_id=file_id,
-        ).exists()
-        backup_path = backup_directory / "previous"
-
-        if file_replaced and not replacement_saved:
-            current_file = File.objects.get(pk=file_id, owner_id=owner.pk)
-            current_path = _get_current_file_storage_path(owner, current_file)
-
-            try:
-                current_stat = current_path.lstat()
-            except FileNotFoundError:
-                current_stat = None
-
-            if current_stat is not None and (
-                current_stat.st_dev,
-                current_stat.st_ino,
-            ) != (new_file_stat.st_dev, new_file_stat.st_ino):
-                raise OSError("File contents changed before replacement cleanup.")
-
-            os.replace(backup_path, current_path)
-
-        if relative_delta_path is not None:
-            delta_is_used = FileVersion.objects.filter(
-                delta_path=relative_delta_path,
-            ).exists()
-            if not delta_is_used:
-                delta_path = Path(settings.VERSION_STORAGE_PATH) / relative_delta_path
-                delta_path.unlink(missing_ok=True)
-
-        backup_path.unlink(missing_ok=True)
-        backup_directory.rmdir()
+        stored_file = File.objects.get(pk=file_id, owner_id=owner.pk)
+        _settle_file_replacement(owner, stored_file)
 
 
 def replace_file(
@@ -1220,25 +1199,14 @@ def replace_file(
     compression_level: int = 3,
 ) -> File:
     get_file(owner, file_id)
-    temporary_path, size_bytes, file_sha256 = _stage_uploaded_file(
-        owner,
-        uploaded_file,
-    )
-
+    # Release any abandoned staging bytes before checking space for this upload.
+    if replacement_journal.pending_directory(owner.pk, file_id) is not None:
+        _cleanup_file_replacement(cast(AbstractBaseUser, owner), file_id)
+    temporary_path, size_bytes, file_sha256 = _stage_uploaded_file(owner, uploaded_file)
+    record: replacement_journal.Replacement | None = None
     locked_owner: AbstractBaseUser | None = None
-    backup_directory: Path | None = None
-    relative_delta_path: str | None = None
-    new_version_id: int | None = None
-    new_file_stat: os.stat_result | None = None
-    file_replaced = False
-
     try:
-        new_file_stat = temporary_path.stat()
-
-        with cast(
-            AbstractContextManager[None],
-            transaction.atomic(durable=True),
-        ):
+        with cast(AbstractContextManager[None], transaction.atomic(durable=True)):
             try:
                 locked_owner = cast(
                     AbstractBaseUser,
@@ -1250,78 +1218,49 @@ def replace_file(
                 raise PermissionDenied("The account is unavailable.") from None
 
             get_user_storage_root(locked_owner)
-
-            try:
-                stored_file = File.objects.select_for_update().get(
-                    pk=file_id,
-                    owner_id=locked_owner.pk,
-                    deleted_at__isnull=True,
-                )
-            except ObjectDoesNotExist:
-                raise ValidationError(
-                    {"file_id": "File not found in your storage."}
-                ) from None
-
+            stored_file = get_file(locked_owner, file_id)
+            _settle_file_replacement(locked_owner, stored_file)
             ensure_user_quota_available(locked_owner, size_bytes)
 
             current_path = get_file_path(locked_owner, stored_file)
-            working_directory = get_user_storage_root(locked_owner)
-            backup_directory = Path(
-                mkdtemp(dir=working_directory, prefix=".arca-replace-")
+            predecessor = get_current_version(stored_file)
+            record = replacement_journal.Replacement.start(
+                stored_file, predecessor, temporary_path
             )
-            os.link(current_path, backup_directory / "previous")
-
-            current_version, relative_delta_path, delta_size, compressed_size = (
-                prepare_replacement_delta(
-                    stored_file,
-                    temporary_path,
-                    current_path,
-                    working_directory=working_directory,
-                    compression_level=compression_level,
-                )
+            record.pin(temporary_path, current_path)
+            delta_size, compressed_size = prepare_replacement_delta(
+                predecessor,
+                record.incoming,
+                record.previous,
+                record.staged_delta,
+                working_directory=record.directory,
+                compression_level=compression_level,
             )
-
-            next_version = record_replacement_version(
+            record.publish_delta()
+            relative_delta_path, _ = get_version_delta_paths(
+                stored_file, predecessor.version_number
+            )
+            record_replacement_version(
                 stored_file,
-                current_version,
+                predecessor,
                 size_bytes=size_bytes,
                 file_sha256=file_sha256,
                 relative_delta_path=relative_delta_path,
                 delta_size=delta_size,
                 compressed_size=compressed_size,
             )
-            new_version_id = next_version.pk
-
             stored_file.size_bytes = size_bytes
             stored_file.sha256 = file_sha256
             stored_file.full_clean()
             stored_file.save(update_fields=["size_bytes", "sha256", "updated_at"])
-
-            os.replace(temporary_path, current_path)
-            file_replaced = True
+            record.publish_primary(current_path)
             return stored_file
-
     finally:
-        if (
-            backup_directory is not None
-            and locked_owner is not None
-            and new_file_stat is not None
-        ):
+        if record is not None and locked_owner is not None:
             try:
-                _cleanup_file_replacement(
-                    locked_owner,
-                    file_id,
-                    backup_directory,
-                    new_version_id,
-                    relative_delta_path,
-                    new_file_stat,
-                    file_replaced,
-                )
+                _cleanup_file_replacement(locked_owner, file_id)
             except Exception:
-                logger.exception(
-                    "File replacement cleanup could not complete; review storage state."
-                )
-
+                logger.exception("File replacement cleanup is pending.")
         try:
             temporary_path.unlink(missing_ok=True)
         except OSError:
@@ -1424,6 +1363,7 @@ def rename_file(
                     {"file_id": "File not found in your storage."}
                 ) from None
 
+            _settle_file_replacement(locked_owner, stored_file)
             old_name = cast(str, getattr(stored_file, "name", None))
             folder_id = stored_file.folder_id
 
@@ -1561,6 +1501,7 @@ def move_file(
                     {"file_id": "File not found in your storage."}
                 ) from None
 
+            _settle_file_replacement(locked_owner, stored_file)
             destination_folder = None
 
             if folder_id is not None:
@@ -1708,6 +1649,7 @@ def delete_file(
                     {"file_id": "File not found in your storage."}
                 ) from None
 
+            _settle_file_replacement(locked_owner, stored_file)
             original_path = get_file_path(locked_owner, stored_file)
             source_stat = original_path.stat()
 
@@ -1783,6 +1725,7 @@ def restore_file(
                     {"file_id": "Deleted file not found in your storage."}
                 ) from None
 
+            _settle_file_replacement(locked_owner, stored_file)
             if stored_file.has_been_restored:
                 raise ValidationError(
                     {"recovery": "This file has already been recovered once."}

@@ -558,6 +558,42 @@ class FilesApiTests(StorageTestCase):
         replace_file(self.owner, stored.pk, SimpleUploadedFile("new", b"new contents"))
         self.assertEqual(self.read_download(response), original)
 
+    def test_current_and_zip_downloads_reject_truncated_primary_bytes(self):
+        original = b"complete contents"
+        stored = self.upload("truncated.txt", original)
+        protect_file(self.owner, stored.pk)
+        primary = get_file_path(self.owner, stored)
+        backup = get_redundant_copy_paths(stored)[1]
+        backup_bytes = backup.read_bytes()
+        protection = RedundantCopy.objects.filter(file=stored).values().get()
+        primary.write_bytes(original[:4])
+
+        for use_zip in (False, True):
+            with self.subTest(use_zip=use_zip):
+                response = (
+                    self.client.post(
+                        "/api/files/download/",
+                        {"file_ids": [stored.pk]},
+                        content_type="application/json",
+                    )
+                    if use_zip
+                    else self.client.get(f"/api/files/{stored.pk}/download/")
+                )
+                try:
+                    self.assertEqual(response.status_code, 503)
+                    self.assertIn("error", response.json())
+                    self.assertFalse(response.streaming)
+                finally:
+                    response.close()
+
+        stored.refresh_from_db()
+        self.assertEqual(stored.size_bytes, len(original))
+        self.assertEqual(primary.read_bytes(), original[:4])
+        self.assertEqual(backup.read_bytes(), backup_bytes)
+        self.assertEqual(
+            RedundantCopy.objects.filter(file=stored).values().get(), protection
+        )
+
     def test_download_closes_handle_when_commit_fails(self):
         stored = self.upload()
         opened = []

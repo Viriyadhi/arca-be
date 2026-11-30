@@ -123,51 +123,35 @@ def rebuild_version(
 
 
 def prepare_replacement_delta(
-    stored_file: File,
+    current_version: FileVersion,
     newer_path: Path,
     older_path: Path,
+    staged_path: Path,
     *,
     working_directory: Path,
     compression_level: int = 3,
-) -> tuple[FileVersion, str, int, int]:
-    current_version = get_current_version(stored_file)
-    relative_path, full_path = get_version_delta_paths(
-        stored_file,
-        cast(int, getattr(current_version, "version_number", None)),
-    )
-
-    storage_root = Path(settings.VERSION_STORAGE_PATH)
-    if not storage_root.is_dir():
+) -> tuple[int, int]:
+    if not Path(settings.VERSION_STORAGE_PATH).is_dir():
         raise ValidationError("Version storage directory is unavailable.")
-
-    full_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-
+    staged_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     delta_size, compressed_size = create_version_delta(
         newer_path,
         older_path,
-        full_path,
+        staged_path,
         working_directory=working_directory,
         compression_level=compression_level,
     )
-
-    try:
-        with TemporaryDirectory(dir=working_directory) as temporary_directory:
-            rebuilt_path = Path(temporary_directory) / "previous-version"
-
-            rebuild_version(
-                newer_path,
-                full_path,
-                rebuilt_path,
-                working_directory=working_directory,
-                delta_size=delta_size,
-                expected_sha256=cast(str, getattr(current_version, "sha256", None)),
-                expected_size=cast(int, getattr(current_version, "size_bytes", None)),
-            )
-    except Exception:
-        full_path.unlink(missing_ok=True)
-        raise
-
-    return current_version, relative_path, delta_size, compressed_size
+    with TemporaryDirectory(dir=working_directory) as temporary_directory:
+        rebuild_version(
+            newer_path,
+            staged_path,
+            Path(temporary_directory) / "previous-version",
+            working_directory=working_directory,
+            delta_size=delta_size,
+            expected_sha256=cast(str, getattr(current_version, "sha256", None)),
+            expected_size=cast(int, getattr(current_version, "size_bytes", None)),
+        )
+    return delta_size, compressed_size
 
 
 def record_replacement_version(

@@ -1,7 +1,11 @@
+import os
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError, connection
+from django.test import skipUnlessDBFeature
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 
 from storage.test_utils import StorageTestCase
 from versions.models import FileVersion
@@ -86,3 +90,125 @@ class FolderGroupCleanupTests(StorageTestCase):
         self.assertTrue(stored.has_been_restored)
         self.assertIsNone(stored.deleted_with_id)
         self.assertEqual(retained_file.read_bytes(), b"old bytes")
+
+
+@skipUnless(hasattr(os, "fork"), "Requires process isolation with fork.")
+class ReplacementInterruptionTests(StorageTestCase):
+    def stop_replacement_at_commit(self, file_id, content, *, commit_first):
+        connection.close()
+        pid = os.fork()
+        if pid == 0:
+            commit = connection._commit
+
+            def stop_at_commit():
+                if commit_first:
+                    commit()
+                os._exit(71)
+
+            try:
+                with patch.object(connection, "_commit", side_effect=stop_at_commit):
+                    services.replace_file(
+                        self.owner, file_id, SimpleUploadedFile("new.txt", content)
+                    )
+            finally:
+                os._exit(72)
+
+        _, status = os.waitpid(pid, 0)
+        self.assertEqual(os.waitstatus_to_exitcode(status), 71)
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_uncommitted_replacement_never_downloads_and_retry_preserves_history(self):
+        original = b"first content"
+        interrupted = b"other content"
+        self.assertEqual(len(original), len(interrupted))
+        stored = self.upload(content=original)
+        first_version = FileVersion.objects.get(file=stored)
+        self.stop_replacement_at_commit(stored.pk, interrupted, commit_first=False)
+
+        primary = services.get_file_path(self.owner, stored)
+        self.assertEqual(FileVersion.objects.filter(file=stored).count(), 1)
+        for response in (
+            self.client.get(f"/api/files/{stored.pk}/download/"),
+            self.client.post(
+                "/api/files/download/",
+                {"file_ids": [stored.pk]},
+                content_type="application/json",
+            ),
+            self.client.get(
+                f"/api/files/{stored.pk}/versions/{first_version.pk}/download/"
+            ),
+        ):
+            try:
+                self.assertEqual(response.status_code, 503)
+                self.assertFalse(response.streaming)
+            finally:
+                response.close()
+
+        self.assertEqual(primary.read_bytes(), interrupted)
+        final = b"successful retry"
+        stage_upload = services._stage_uploaded_file
+
+        def stage_after_rollback(*args):
+            self.assertEqual(primary.read_bytes(), original)
+            return stage_upload(*args)
+
+        with patch.object(
+            services, "_stage_uploaded_file", side_effect=stage_after_rollback
+        ):
+            response = self.client.put(
+                f"/api/files/{stored.pk}/content/",
+                encode_multipart(
+                    BOUNDARY, {"file": SimpleUploadedFile("retry.txt", final)}
+                ),
+                content_type=MULTIPART_CONTENT,
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json()), {"file", "warning"})
+        self.assertEqual(response.json()["file"]["id"], stored.pk)
+        self.assertIsNone(response.json()["warning"])
+        self.assertEqual(
+            self.read_download(self.client.get(f"/api/files/{stored.pk}/download/")),
+            final,
+        )
+        self.assertEqual(
+            self.read_download(
+                self.client.get(
+                    f"/api/files/{stored.pk}/versions/{first_version.pk}/download/"
+                )
+            ),
+            original,
+        )
+        self.assertEqual(
+            list(
+                FileVersion.objects.filter(file=stored)
+                .order_by("version_number")
+                .values_list("size_bytes", flat=True)
+            ),
+            [len(original), len(final)],
+        )
+
+    @skipUnlessDBFeature("has_select_for_update")
+    def test_committed_replacement_stays_downloadable_and_retry_keeps_both_versions(self):
+        original = b"first content"
+        committed = b"other content"
+        stored = self.upload(content=original)
+        self.stop_replacement_at_commit(stored.pk, committed, commit_first=True)
+
+        first, second = FileVersion.objects.filter(file=stored).order_by("version_number")
+        self.assertEqual(
+            self.read_download(self.client.get(f"/api/files/{stored.pk}/download/")),
+            committed,
+        )
+        services.replace_file(
+            self.owner, stored.pk, SimpleUploadedFile("retry.txt", b"third content")
+        )
+        for version, content in ((first, original), (second, committed)):
+            with self.subTest(version=version.version_number):
+                self.assertEqual(
+                    self.read_download(
+                        self.client.get(
+                            f"/api/files/{stored.pk}/versions/{version.pk}/download/"
+                        )
+                    ),
+                    content,
+                )

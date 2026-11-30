@@ -16,7 +16,12 @@ from django.db import transaction
 from django.utils import timezone
 
 from files.models import File
-from files.services import get_file_details, get_file_path, get_user_storage_root
+from files.services import (
+    ensure_replacement_resolved,
+    get_file_details,
+    get_file_path,
+    get_user_storage_root,
+)
 from versions.models import FileVersion
 
 from .capacity import ensure_available_space
@@ -120,6 +125,7 @@ def protect_file(
             get_user_model()._default_manager.select_for_update().get(pk=owner.pk),
         )
         stored_file, current_version = get_file_details(locked_owner, file_id)
+        ensure_replacement_resolved(locked_owner, file_id)
         relative_path, _ = get_redundant_copy_paths(stored_file)
 
         pending_copy, _ = RedundantCopy.objects.update_or_create(
@@ -146,6 +152,7 @@ def protect_file(
 
         try:
             stored_file, checked_version = get_file_details(locked_owner, file_id)
+            ensure_replacement_resolved(locked_owner, file_id)
             if checked_version.pk != current_version.pk:
                 raise ValidationError(
                     "The file changed before its redundant copy could be created."
@@ -296,6 +303,7 @@ def recover_missing_file(
             get_user_model()._default_manager.select_for_update().get(pk=owner.pk),
         )
         stored_file, current_version = get_file_details(locked_owner, file_id)
+        ensure_replacement_resolved(locked_owner, file_id)
         primary_path = get_file_path(locked_owner, stored_file)
 
         if primary_path.exists():
