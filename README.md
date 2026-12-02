@@ -185,6 +185,6 @@ These are agreed design constraints, not a completed deployment. See
 | [Architecture](docs/architecture.md)   | Agreed storage model, app boundaries, versioning and quotas.        |
 | [Files design](docs/files-design.md)   | Historical UI reviews, frame links and unresolved design details.   |
 | [API proposals](docs/api-proposals.md) | Draft dashboard/account/quota routes, schemas and sample JSON.      |
-| [Deployment](docs/deployment.md)       | Public-access options, historical network evidence and open checks. |
+| [Deployment](docs/deployment.md)       | Proposed frontend and API hosting, public demo addresses, and open checks. |
 
 [AGENTS.md](AGENTS.md) records project constraints and the development workflow.

@@ -50,7 +50,80 @@ request on Free and Pro plans; this needs evaluation for NAS uploads rather
 than assuming the service fits. Reading Cloudflare's SSL explanation does not
 commit the project to using Cloudflare services.
 
-Next read-only check, run in the Debian server's SSH session:
+## Proposed deployment for the frontend and API
+
+Use one public HTTPS hostname for the built frontend and Django API. The
+frontend calls relative `/api/` URLs and uses same-origin cookies. Vite's
+development proxy does not ship with the production build.
+
+1. Build the frontend with `npm ci` and `npm run build` in the frontend checkout.
+   Serve the resulting `dist/` from a production web server. Use `index.html` as
+   a fallback for client-side routes, with `/api/` routed separately to Django.
+2. Test the static site and API together through a private entry point. Verify
+   login, logout, CSRF, permissions and representative uploads and downloads.
+3. If the private WAN IPv4 constraint still applies and direct hosting is
+   unavailable, one candidate is a public VPS that serves `dist/` and forwards
+   `/api/` to a Django production service on Debian over Tailscale. Restrict
+   access to that upstream to the gateway. A managed tunnel is another candidate
+   if its request limits fit the required transfers.
+4. Point the custom hostname at the chosen public entry point and configure its
+   HTTPS certificate. Verify Django host and cookie settings, handling of the
+   client IP behind the proxy, and the required transfer sizes and timeouts.
+   Keep Django admin, SSH and MySQL private.
+
+This is a proposal. The hostname and public route are still open decisions.
+
+### Public gateway security checks — proposed
+
+- Terminate TLS at the gateway and serve the frontend and `/api/` on the same
+  hostname. Serve only the intended public routes and keep Django admin, SSH,
+  MySQL and any proxy management UI private. Restrict the Debian application
+  listener to the private path and grant access only to the gateway.
+- Run Django under a production application server with `DEBUG=False`, private
+  secrets, the exact allowed hostname, and secure session and CSRF cookies.
+  Configure Django to trust HTTPS and client IP information only from the
+  gateway. The gateway should replace incoming forwarding headers. Verify that
+  the login limiter sees the real client address and that clients cannot choose
+  the address used by the limiter.
+- Run Django's production deployment check, then test from outside the tailnet
+  with disposable accounts. Verify HTTPS, login and logout, unauthenticated
+  and cross-account access denial, and denial of access to admin. Test transfers
+  near the intended file size through the gateway and verify certificate renewal.
+
+[Django deployment checklist](https://docs.djangoproject.com/en/5.2/howto/deployment/checklist/)
+
+[Vite production builds and static deployment](https://vite.dev/guide/static-deploy.html)
+
+### Public demo addresses without a domain purchase — proposed
+
+- A [Cloudflare Pages address](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+  such as `arca-demo.pages.dev` can serve the built frontend. Login and file
+  transfers still require routing `/api/` to Django.
+- [Tailscale Funnel](https://tailscale.com/docs/features/tailscale-funnel) can
+  give a full demo a public HTTPS address under `ts.net` by forwarding to a web
+  service that serves the frontend and routes `/api/` to Django. Visitors can
+  use a browser without installing Tailscale. Funnel has fixed bandwidth
+  limits, so evaluate it with disposable data before relying on it for NAS use.
+- An organization that already owns a domain can grant Arca a subdomain. The
+  subdomain still needs a reachable HTTPS entry point.
+
+### Tamkang University hostname — eligibility unconfirmed
+
+Tamkang's [DNS request form](https://ipc.tku.edu.tw/Download.aspx?dir=Archive&file=D1-0E-F2-3B-06-4E-A5-12-44-C9-48-1B-F1-3D-DF-49.pdf&filename=FKNX08-DNS&sn=799)
+reserves direct university DNS requests for first- and second-level units and
+directs labs, projects, and individuals to their unit's subdomain. The
+[CSIE department lists a lab hostname](https://www.csie.tku.edu.tw/csie/?page_id=4229)
+under `csie.tku.edu.tw`. Ask the
+[department office](https://www.csie.tku.edu.tw/csie/?page_id=298) whether it
+can sponsor a final-year project hostname. Confirm permitted off-campus DNS
+targets and HTTPS certificate arrangements with
+[Network Management](https://www.ipc.tku.edu.tw/ipc/?page_id=669) before
+choosing a gateway. Capstone eligibility, off-campus hosting permission, and
+fees are unconfirmed.
+
+## Direct hosting check
+
+Run this read-only check in the Debian server's SSH session:
 
 ```bash
 ip -6 addr show scope global
