@@ -1,0 +1,2992 @@
+{
+  "info": {
+    "name": "Arca API",
+    "description": "# Arca implemented API\nReviewed against local source on 2026-11-18. This collection documents implemented behavior, not approval of additional product features. JSON response examples use sample data. Non JSON responses are shown as JSON documentation summaries marked documentation_only. No credentials or cookies are included.\n\nRun the collection folders in order for the seeded local dataset. Folder creation and file-changing requests are skipped unless allow_mutations=true. They create their own disposable folder/files. Logout is last.\n\nPostman has its own cookie jar: a browser admin login is not a Postman login. Anonymous GET /api/csrf/ obtains a CSRF cookie without creating an authenticated session, POST /api/login/ signs in, and scripts send the current cookie as X-CSRFToken for unsafe methods. Login rotates this cookie. Do not disable cookies. The existing admin login remains available.\n\nCurrent limits: quota reporting/enforcement are integrated, but the deployment budget remains open; logical full-version accounting is approved; dashboard protection/compression metrics are implemented, and whole-NAS integrity check results remain unmeasured; no trash, purge or historical rollback API. Folder rename/move and recoverable deletion/group restore are implemented. Assign a local quota before seeding or uploading; see docs/DATABASE_SETUP.md. Deleted-file restore is provisionally once per file lifetime.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nJSON data examples were checked against a disposable test database and use test fixtures. Dashboard numbers remain sample values; private server paths and credentials are not exported.\n\nBrowsing revision agreed 2026-11-08: Browse Root and Browse Folder use GET /api/folders/ with optional folder_id and return both immediate folders and files. GET parent_id is rejected with 400; POST parent_id and metadata parent_id are unchanged. File-specific search, filtering and sorting remain on /api/files/.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "if (![\"GET\", \"HEAD\", \"OPTIONS\"].includes(pm.request.method)) {",
+          "    const token = pm.environment.get(\"csrf_token\") || pm.cookies.get(\"csrftoken\");",
+          "    if (token) pm.request.headers.upsert({key: \"X-CSRFToken\", value: token});",
+          "}"
+        ]
+      }
+    },
+    {
+      "listen": "test",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "for (const header of pm.response.headers.all()) {",
+          "    if (header.key.toLowerCase() === \"set-cookie\") {",
+          "        const match = header.value.match(/(?:^|,\\s*)csrftoken=([^;]+)/);",
+          "        if (match) pm.environment.set(\"csrf_token\", match[1]);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "Auth",
+      "description": "Run both requests first. Enter your existing Django password as a LOCAL environment value. Bootstrap resets temporary workflow IDs, not server data.",
+      "item": [
+        {
+          "name": "Csrf Cookie",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/csrf/",
+            "description": "Anonymous API CSRF bootstrap. Returns JSON and sets csrftoken without creating an authenticated session. Login requires this cookie and X-CSRFToken; login rotates the token. Collection scripts capture Set-Cookie automatically. Keep cookies and runtime tokens private."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "for (const key of [\"test_folder_id\", \"test_destination_id\", \"test_file_id\", \"test_keep_both_id\", \"demo_root_id\", \"documents_folder_id\", \"file_id\", \"version_id\"]) pm.environment.unset(key);",
+                  "pm.environment.set(\"run_tag\", String(Date.now()));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"CSRF bootstrap message\", function () { pm.expect(pm.response.json()).to.deep.equal({message: \"CSRF cookie ready.\"}); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Csrf Cookie",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/csrf/",
+                "description": "Anonymous API CSRF bootstrap. Returns JSON and sets csrftoken without creating an authenticated session. Login requires this cookie and X-CSRFToken; login rotates the token. Collection scripts capture Set-Cookie automatically. Keep cookies and runtime tokens private."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"message\": \"CSRF cookie ready.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/login/",
+            "description": "JSON username/password. Uses the CSRF cookie from Csrf Cookie. On success saves the session cookie and rotates csrftoken. Never put a real password into shared examples.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"username\": \"{{username}}\", \"password\": \"{{password}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.request.body.update(JSON.stringify({",
+                  "    username: pm.environment.get(\"username\"),",
+                  "    password: pm.environment.get(\"password\")",
+                  "}));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains message\", function () { pm.expect(pm.response.json()).to.have.property(\"message\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Login",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/login/",
+                "description": "JSON username/password. Uses the CSRF cookie from Csrf Cookie. On success saves the session cookie and rotates csrftoken. Never put a real password into shared examples.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"username\": \"{{username}}\", \"password\": \"{{password}}\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"message\": \"Login successful\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/login/",
+                "description": "JSON username/password. Uses the CSRF cookie from Csrf Cookie. On success saves the session cookie and rotates csrftoken. Never put a real password into shared examples.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"username\": \"{{username}}\", \"password\": \"{{password}}\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "text/html; charset=utf-8"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"response_type\": \"html\",\n  \"actual_status\": 403,\n  \"actual_content_type\": \"text/html; charset=utf-8\",\n  \"actual_body\": \"Django HTML page or CSRF error.\",\n  \"note\": \"This JSON describes a non JSON response. It is not the body returned by the backend.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Account",
+      "description": "Uses the same Django session as Files and Dashboard.",
+      "item": [
+        {
+          "name": "Account Details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/me/",
+            "description": "Returns id, username and email for the signed-in account.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains username\", function () { pm.expect(pm.response.json()).to.have.property(\"username\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Account Details",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/",
+                "description": "Returns id, username and email for the signed-in account.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"id\": 1,\n  \"username\": \"asep\",\n  \"email\": \"\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/",
+                "description": "Returns id, username and email for the signed-in account.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Personal Quota",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/me/quota/",
+            "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Quota usage and remaining allowance are consistent\", function () { const data = pm.response.json(); pm.expect(data.remaining_bytes).to.equal(Math.max(data.limit_bytes - data.used_bytes, 0)); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Personal Quota",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"limit_bytes\": 10000000,\n  \"used_bytes\": 250000,\n  \"remaining_bytes\": 9750000\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Not configured",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"code\": \"quota_not_configured\",\n  \"detail\": \"Your storage quota has not been configured. Contact the administrator.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unavailable",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/me/quota/",
+                "description": "Returns signed-in user quota limit, logical retained full-version usage, and remaining allowance. Requires an assigned quota."
+              },
+              "status": "Service Unavailable",
+              "code": 503,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Your storage quota is temporarily unavailable.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Folders",
+      "description": "Root listing discovers sibling Arca Demo and Documents folders. IDs are saved automatically; do not assume IDs match another database. Folder-changing requests follow browsing requests and require allow_mutations=true.",
+      "item": [
+        {
+          "name": "Browse Root",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/folders/",
+            "description": "Returns top-level breadcrumbs, immediate folders and active files at the signed-in user’s storage root. Root breadcrumbs are exactly [{\"id\":null,\"name\":\"Home\"}]. Omit folder_id for Home. No recursion or context envelope. Captures the seeded Documents and Arca Demo IDs.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains folders\", function () { pm.expect(pm.response.json()).to.have.property(\"folders\"); });",
+                  "if (pm.response.code === 200) pm.test(\"Three arrays, no context\", function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body).to.have.all.keys(\"breadcrumbs\", \"folders\", \"files\");",
+                  "    pm.expect(body.breadcrumbs).to.be.an(\"array\");",
+                  "    pm.expect(body.folders).to.be.an(\"array\");",
+                  "    pm.expect(body.files).to.be.an(\"array\");",
+                  "    pm.expect(body).not.to.have.property(\"context\");",
+                  "});",
+                  "if (pm.response.code === 200) pm.test(\"Root Home breadcrumb\", function () {",
+                  "    const expected = [{id: null, name: \"Home\"}];",
+                  "    pm.expect(pm.response.json().breadcrumbs).to.deep.equal(expected);",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "",
+                  "const demo = pm.response.json().folders.find(x => x.name === \"Arca Demo\");",
+                  "pm.test(\"Arca Demo exists (run seed_demo first)\", () => pm.expect(demo).to.be.an(\"object\"));",
+                  "if (demo) pm.environment.set(\"demo_root_id\", demo.id);",
+                  "",
+                  "}",
+                  "if (pm.response.code === 200) {",
+                  "    const documents = pm.response.json().folders.find(x => x.name === \"Documents\");",
+                  "    pm.test(\"Root Documents exists (run seed_demo first)\", () => pm.expect(documents).to.be.an(\"object\"));",
+                  "    if (documents) pm.environment.set(\"documents_folder_id\", documents.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Browse Root",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/",
+                "description": "Returns top-level breadcrumbs, immediate folders and active files at the signed-in user’s storage root. Root breadcrumbs are exactly [{\"id\":null,\"name\":\"Home\"}]. Omit folder_id for Home. No recursion or context envelope. Captures the seeded Documents and Arca Demo IDs.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"breadcrumbs\": [\n    {\n      \"id\": null,\n      \"name\": \"Home\"\n    }\n  ],\n  \"folders\": [\n    {\n      \"id\": 1,\n      \"name\": \"Arca Demo\",\n      \"parent_id\": null,\n      \"path\": \"/Arca Demo\"\n    },\n    {\n      \"id\": 2,\n      \"name\": \"Documents\",\n      \"parent_id\": null,\n      \"path\": \"/Documents\"\n    },\n    {\n      \"id\": 4,\n      \"name\": \"Examples\",\n      \"parent_id\": null,\n      \"path\": \"/Examples\"\n    },\n    {\n      \"id\": 3,\n      \"name\": \"Reports\",\n      \"parent_id\": null,\n      \"path\": \"/Reports\"\n    }\n  ],\n  \"files\": []\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/",
+                "description": "Returns top-level breadcrumbs, immediate folders and active files at the signed-in user’s storage root. Root breadcrumbs are exactly [{\"id\":null,\"name\":\"Home\"}]. Omit folder_id for Home. No recursion or context envelope. Captures the seeded Documents and Arca Demo IDs.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your folders.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Browse Folder",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/folders/?folder_id={{documents_folder_id}}",
+            "description": "Returns top-level breadcrumbs, immediate folders and active files inside Documents. Breadcrumbs are Home (id: null), then Documents with documents_folder_id. Deeper folders include every ancestor and current folder once, in order. Navigate using breadcrumb or child folder IDs as folder_id; omit folder_id for Home. Display paths are metadata. No recursion. Captures project-notes.txt as file_id and immediate file IDs for ZIP downloads. Legacy GET parent_id returns 400, including when folder_id is also supplied; use folder_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains folders\", function () { pm.expect(pm.response.json()).to.have.property(\"folders\"); });",
+                  "if (pm.response.code === 200) pm.test(\"Three arrays, no context\", function () {",
+                  "    const body = pm.response.json();",
+                  "    pm.expect(body).to.have.all.keys(\"breadcrumbs\", \"folders\", \"files\");",
+                  "    pm.expect(body.breadcrumbs).to.be.an(\"array\");",
+                  "    pm.expect(body.folders).to.be.an(\"array\");",
+                  "    pm.expect(body.files).to.be.an(\"array\");",
+                  "    pm.expect(body).not.to.have.property(\"context\");",
+                  "});",
+                  "if (pm.response.code === 200) pm.test(\"Home then selected Documents breadcrumb\", function () {",
+                  "    const expected = [{id: null, name: \"Home\"}, {id: Number(pm.environment.get(\"documents_folder_id\")), name: \"Documents\"}];",
+                  "    pm.expect(pm.response.json().breadcrumbs).to.deep.equal(expected);",
+                  "});",
+                  "if (pm.response.code === 200) {",
+                  "",
+                  "const rows = pm.response.json().files;",
+                  "const file = rows.find(x => x.name === \"project-notes.txt\");",
+                  "pm.test(\"Seeded project notes exist\", () => pm.expect(file).to.be.an(\"object\"));",
+                  "if (file) pm.environment.set(\"file_id\", file.id);",
+                  "pm.environment.set(\"download_file_ids\", JSON.stringify(rows.map(x => x.id)));",
+                  "",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Browse Folder",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/?folder_id={{documents_folder_id}}",
+                "description": "Returns top-level breadcrumbs, immediate folders and active files inside Documents. Breadcrumbs are Home (id: null), then Documents with documents_folder_id. Deeper folders include every ancestor and current folder once, in order. Navigate using breadcrumb or child folder IDs as folder_id; omit folder_id for Home. Display paths are metadata. No recursion. Captures project-notes.txt as file_id and immediate file IDs for ZIP downloads. Legacy GET parent_id returns 400, including when folder_id is also supplied; use folder_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"breadcrumbs\": [\n    {\n      \"id\": null,\n      \"name\": \"Home\"\n    },\n    {\n      \"id\": 2,\n      \"name\": \"Documents\"\n    }\n  ],\n  \"folders\": [\n    {\n      \"id\": 5,\n      \"name\": \"University\",\n      \"parent_id\": 2,\n      \"path\": \"/Documents/University\"\n    }\n  ],\n  \"files\": [\n    {\n      \"id\": 2,\n      \"name\": \"meeting-notes.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/meeting-notes.txt\",\n      \"size_bytes\": 3126,\n      \"created_at\": \"2026-11-07T10:01:24.841Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.841Z\",\n      \"protection\": {\n        \"is_protected\": true,\n        \"verification_status\": \"verified\",\n        \"verified_at\": \"2026-11-07T10:01:24.847Z\",\n        \"compression_algorithm\": \"zstd\",\n        \"stored_size_bytes\": 102,\n        \"saved_bytes\": 3024,\n        \"compression_ratio\": 30.647\n      }\n    },\n    {\n      \"id\": 1,\n      \"name\": \"project-notes.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/project-notes.txt\",\n      \"size_bytes\": 3126,\n      \"created_at\": \"2026-11-07T10:01:24.754Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.830Z\",\n      \"protection\": {\n        \"is_protected\": true,\n        \"verification_status\": \"verified\",\n        \"verified_at\": \"2026-11-07T10:01:24.836Z\",\n        \"compression_algorithm\": \"zstd\",\n        \"stored_size_bytes\": 102,\n        \"saved_bytes\": 3024,\n        \"compression_ratio\": 30.647\n      }\n    },\n    {\n      \"id\": 3,\n      \"name\": \"reading-list.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/reading-list.txt\",\n      \"size_bytes\": 3125,\n      \"created_at\": \"2026-11-07T10:01:24.852Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.852Z\",\n      \"protection\": {\n        \"is_protected\": false,\n        \"verification_status\": \"missing\",\n        \"verified_at\": null,\n        \"compression_algorithm\": null,\n        \"stored_size_bytes\": null,\n        \"saved_bytes\": null,\n        \"compression_ratio\": null\n      }\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/?folder_id={{documents_folder_id}}",
+                "description": "Returns top-level breadcrumbs, immediate folders and active files inside Documents. Breadcrumbs are Home (id: null), then Documents with documents_folder_id. Deeper folders include every ancestor and current folder once, in order. Navigate using breadcrumb or child folder IDs as folder_id; omit folder_id for Home. Display paths are metadata. No recursion. Captures project-notes.txt as file_id and immediate file IDs for ZIP downloads. Legacy GET parent_id returns 400, including when folder_id is also supplied; use folder_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your folders.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Legacy browsing parameter rejected",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/?parent_id={{documents_folder_id}}&folder_id={{documents_folder_id}}",
+                "description": "Returns top-level breadcrumbs, immediate folders and active files inside Documents. Breadcrumbs are Home (id: null), then Documents with documents_folder_id. Deeper folders include every ancestor and current folder once, in order. Navigate using breadcrumb or child folder IDs as folder_id; omit folder_id for Home. Display paths are metadata. No recursion. Captures project-notes.txt as file_id and immediate file IDs for ZIP downloads. Legacy GET parent_id returns 400, including when folder_id is also supplied; use folder_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Bad Request",
+              "code": 400,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Use folder_id instead of parent_id to browse a folder.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Folder Details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/folders/{{documents_folder_id}}/",
+            "description": "Returns the owned folder and breadcrumb hierarchy.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains folder\", function () { pm.expect(pm.response.json()).to.have.property(\"folder\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Folder Details",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/{{documents_folder_id}}/",
+                "description": "Returns the owned folder and breadcrumb hierarchy.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 2,\n    \"name\": \"Documents\",\n    \"parent_id\": null,\n    \"path\": \"/Documents\",\n    \"breadcrumbs\": [\n      {\n        \"id\": 2,\n        \"name\": \"Documents\"\n      }\n    ]\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/folders/{{documents_folder_id}}/",
+                "description": "Returns the owned folder and breadcrumb hierarchy.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign to view this folder.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Create Folder",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/folders/",
+            "description": "JSON name and optional parent_id; null means storage root. Captures test_folder_id. Uses a fresh name per setup run.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Postman API {{run_tag}}\", \"parent_id\": null}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.test(\"Response contains folder\", function () { pm.expect(pm.response.json()).to.have.property(\"folder\"); });",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"test_folder_id\", pm.response.json().folder.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Create Folder",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/",
+                "description": "JSON name and optional parent_id; null means storage root. Captures test_folder_id. Uses a fresh name per setup run.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"name\": \"Postman API {{run_tag}}\", \"parent_id\": null}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 8,\n    \"name\": \"Postman API 1794045685383\",\n    \"parent_id\": null,\n    \"path\": \"/Postman API 1794045685383\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/",
+                "description": "JSON name and optional parent_id; null means storage root. Captures test_folder_id. Uses a fresh name per setup run.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"name\": \"Postman API {{run_tag}}\", \"parent_id\": null}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your folders.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Create Destination",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/folders/",
+            "description": "Creates Destination inside the test folder. Captures test_destination_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\": \"Destination\", \"parent_id\": {{test_folder_id}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.test(\"Response contains folder\", function () { pm.expect(pm.response.json()).to.have.property(\"folder\"); });",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"test_destination_id\", pm.response.json().folder.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Create Destination",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/",
+                "description": "Creates Destination inside the test folder. Captures test_destination_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"name\": \"Destination\", \"parent_id\": {{test_folder_id}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 9,\n    \"name\": \"Destination\",\n    \"parent_id\": 8,\n    \"path\": \"/Postman API 1794045685383/Destination\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/",
+                "description": "Creates Destination inside the test folder. Captures test_destination_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"name\": \"Destination\", \"parent_id\": {{test_folder_id}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your folders.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Rename Folder",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+            "description": "Opt-in: rename only the destination created by this run. IDs, descendants, history and quota remain unchanged. Exactly name OR parent_id; conflicts and invalid moves return 400.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"name\":\"Destination {{run_tag}}\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Folder detail shape\", function () { const f = pm.response.json().folder; pm.expect(f).to.include.keys(\"id\", \"name\", \"parent_id\", \"path\", \"breadcrumbs\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Rename Folder",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+                "description": "Opt-in: rename only the destination created by this run. IDs, descendants, history and quota remain unchanged. Exactly name OR parent_id; conflicts and invalid moves return 400.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"name\":\"Destination {{run_tag}}\"}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 101,\n    \"name\": \"Destination 1234567890\",\n    \"parent_id\": 100,\n    \"path\": \"/Postman API 1234567890/Destination 1234567890\",\n    \"breadcrumbs\": [\n      {\n        \"id\": 100,\n        \"name\": \"Postman API 1234567890\"\n      },\n      {\n        \"id\": 101,\n        \"name\": \"Destination 1234567890\"\n      }\n    ]\n  }\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Move Folder To Root",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+            "description": "Opt-in: move the created destination to Home with the normal PATCH operation; IDs remain stable.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"parent_id\":null}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Folder detail shape\", function () { const f = pm.response.json().folder; pm.expect(f).to.include.keys(\"id\", \"name\", \"parent_id\", \"path\", \"breadcrumbs\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Move Folder To Root",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+                "description": "Opt-in: move the created destination to Home with the normal PATCH operation; IDs remain stable.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"parent_id\":null}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 101,\n    \"name\": \"Destination 1234567890\",\n    \"parent_id\": null,\n    \"path\": \"/Destination 1234567890\",\n    \"breadcrumbs\": [\n      {\n        \"id\": 101,\n        \"name\": \"Destination 1234567890\"\n      }\n    ]\n  }\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Move Folder Into Test Folder",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+            "description": "Opt-in: move the destination back into the test folder. Self/descendant moves are rejected.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"parent_id\":{{test_folder_id}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Folder detail shape\", function () { const f = pm.response.json().folder; pm.expect(f).to.include.keys(\"id\", \"name\", \"parent_id\", \"path\", \"breadcrumbs\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Move Folder Into Test Folder",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+                "description": "Opt-in: move the destination back into the test folder. Self/descendant moves are rejected.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"parent_id\":{{test_folder_id}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 101,\n    \"name\": \"Destination 1234567890\",\n    \"parent_id\": 100,\n    \"path\": \"/Postman API 1234567890/Destination 1234567890\",\n    \"breadcrumbs\": [\n      {\n        \"id\": 100,\n        \"name\": \"Postman API 1234567890\"\n      },\n      {\n        \"id\": 101,\n        \"name\": \"Destination 1234567890\"\n      }\n    ]\n  }\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Delete Folder",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+            "description": "Opt-in: recoverably delete the created destination while it is still empty. Deletes active owned subtree as one group; retained history/copies/quota remain. Previously deleted items stay separately deleted. Deletion is allowed even if included files have used their restore allowance."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Delete Folder",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": "{{base_url}}/api/folders/{{test_destination_id}}/",
+                "description": "Opt-in: recoverably delete the created destination while it is still empty. Deletes active owned subtree as one group; retained history/copies/quota remain. Previously deleted items stay separately deleted. Deletion is allowed even if included files have used their restore allowance."
+              },
+              "status": "No Content",
+              "code": 204,
+              "header": [],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"actual_status\": 204,\n  \"actual_body\": \"Empty response body.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Restore Folder",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/folders/{{test_destination_id}}/restore/",
+            "description": "Opt-in: restore the destination deletion-group root at its original parent/name. Returns 400 and leaves the group deleted on conflict, unavailable parent, or if any included file has used its restore allowance. A group restore consumes included files' one-restore allowance; this runner example restores an empty folder before Files writes into it."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Folder detail shape\", function () { const f = pm.response.json().folder; pm.expect(f).to.include.keys(\"id\", \"name\", \"parent_id\", \"path\", \"breadcrumbs\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Restore Folder",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/folders/{{test_destination_id}}/restore/",
+                "description": "Opt-in: restore the destination deletion-group root at its original parent/name. Returns 400 and leaves the group deleted on conflict, unavailable parent, or if any included file has used its restore allowance. A group restore consumes included files' one-restore allowance; this runner example restores an empty folder before Files writes into it."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"folder\": {\n    \"id\": 101,\n    \"name\": \"Destination 1234567890\",\n    \"parent_id\": 100,\n    \"path\": \"/Postman API 1234567890/Destination 1234567890\",\n    \"breadcrumbs\": [\n      {\n        \"id\": 100,\n        \"name\": \"Postman API 1234567890\"\n      },\n      {\n        \"id\": 101,\n        \"name\": \"Destination 1234567890\"\n      }\n    ]\n  }\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Files",
+      "description": "Browsing examples use seeded Documents. File-changing requests follow downloads and require allow_mutations=true. Search covers active filenames across the signed-in user’s storage. Download selected ZIP is POST but does not mutate files.",
+      "item": [
+        {
+          "name": "Search Files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/?search={{search_text}}",
+            "description": "Case-insensitive substring search across the current user’s active files, regardless of displayed folder. No content/folder-name search.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains files\", function () { pm.expect(pm.response.json()).to.have.property(\"files\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Search Files",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/?search={{search_text}}",
+                "description": "Case-insensitive substring search across the current user’s active files, regardless of displayed folder. No content/folder-name search.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"files\": [\n    {\n      \"id\": 2,\n      \"name\": \"meeting-notes.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/meeting-notes.txt\",\n      \"size_bytes\": 3126,\n      \"created_at\": \"2026-11-07T10:01:24.841Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.841Z\",\n      \"protection\": {\n        \"is_protected\": true,\n        \"verification_status\": \"verified\",\n        \"verified_at\": \"2026-11-07T10:01:24.847Z\",\n        \"compression_algorithm\": \"zstd\",\n        \"stored_size_bytes\": 102,\n        \"saved_bytes\": 3024,\n        \"compression_ratio\": 30.647\n      }\n    },\n    {\n      \"id\": 1,\n      \"name\": \"project-notes.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/project-notes.txt\",\n      \"size_bytes\": 3126,\n      \"created_at\": \"2026-11-07T10:01:24.754Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.830Z\",\n      \"protection\": {\n        \"is_protected\": true,\n        \"verification_status\": \"verified\",\n        \"verified_at\": \"2026-11-07T10:01:24.836Z\",\n        \"compression_algorithm\": \"zstd\",\n        \"stored_size_bytes\": 102,\n        \"saved_bytes\": 3024,\n        \"compression_ratio\": 30.647\n      }\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/?search={{search_text}}",
+                "description": "Case-insensitive substring search across the current user’s active files, regardless of displayed folder. No content/folder-name search.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Sort Files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/?folder_id={{documents_folder_id}}&ordering={{ordering}}",
+            "description": "ordering: name, -name, modified_at, -modified_at. Modified sorting maps to updated_at; ID breaks ties.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains files\", function () { pm.expect(pm.response.json()).to.have.property(\"files\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Sort Files",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/?folder_id={{documents_folder_id}}&ordering={{ordering}}",
+                "description": "ordering: name, -name, modified_at, -modified_at. Modified sorting maps to updated_at; ID breaks ties.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"files\": [\n    {\n      \"id\": 3,\n      \"name\": \"reading-list.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/reading-list.txt\",\n      \"size_bytes\": 3125,\n      \"created_at\": \"2026-11-07T10:01:24.852Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.852Z\",\n      \"protection\": {\n        \"is_protected\": false,\n        \"verification_status\": \"missing\",\n        \"verified_at\": null,\n        \"compression_algorithm\": null,\n        \"stored_size_bytes\": null,\n        \"saved_bytes\": null,\n        \"compression_ratio\": null\n      }\n    },\n    {\n      \"id\": 2,\n      \"name\": \"meeting-notes.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/meeting-notes.txt\",\n      \"size_bytes\": 3126,\n      \"created_at\": \"2026-11-07T10:01:24.841Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.841Z\",\n      \"protection\": {\n        \"is_protected\": true,\n        \"verification_status\": \"verified\",\n        \"verified_at\": \"2026-11-07T10:01:24.847Z\",\n        \"compression_algorithm\": \"zstd\",\n        \"stored_size_bytes\": 102,\n        \"saved_bytes\": 3024,\n        \"compression_ratio\": 30.647\n      }\n    },\n    {\n      \"id\": 1,\n      \"name\": \"project-notes.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/project-notes.txt\",\n      \"size_bytes\": 3126,\n      \"created_at\": \"2026-11-07T10:01:24.754Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.830Z\",\n      \"protection\": {\n        \"is_protected\": true,\n        \"verification_status\": \"verified\",\n        \"verified_at\": \"2026-11-07T10:01:24.836Z\",\n        \"compression_algorithm\": \"zstd\",\n        \"stored_size_bytes\": 102,\n        \"saved_bytes\": 3024,\n        \"compression_ratio\": 30.647\n      }\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/?folder_id={{documents_folder_id}}&ordering={{ordering}}",
+                "description": "ordering: name, -name, modified_at, -modified_at. Modified sorting maps to updated_at; ID breaks ties.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Unprotected Files",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/?folder_id={{documents_folder_id}}&protection=unprotected",
+            "description": "protection accepts all or unprotected. Missing, pending, failed or stale-version redundant copies are unprotected.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains files\", function () { pm.expect(pm.response.json()).to.have.property(\"files\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Unprotected Files",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/?folder_id={{documents_folder_id}}&protection=unprotected",
+                "description": "protection accepts all or unprotected. Missing, pending, failed or stale-version redundant copies are unprotected.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"files\": [\n    {\n      \"id\": 3,\n      \"name\": \"reading-list.txt\",\n      \"folder_id\": 2,\n      \"path\": \"/Documents/reading-list.txt\",\n      \"size_bytes\": 3125,\n      \"created_at\": \"2026-11-07T10:01:24.852Z\",\n      \"updated_at\": \"2026-11-07T10:01:24.852Z\",\n      \"protection\": {\n        \"is_protected\": false,\n        \"verification_status\": \"missing\",\n        \"verified_at\": null,\n        \"compression_algorithm\": null,\n        \"stored_size_bytes\": null,\n        \"saved_bytes\": null,\n        \"compression_ratio\": null\n      }\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/?folder_id={{documents_folder_id}}&protection=unprotected",
+                "description": "protection accepts all or unprotected. Missing, pending, failed or stale-version redundant copies are unprotected.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "File Details",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{file_id}}/",
+            "description": "Adds checksum, uploader, current version and protection. Protection describes the latest content, not any older backup.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "File Details",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/",
+                "description": "Adds checksum, uploader, current version and protection. Protection describes the latest content, not any older backup.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 1,\n    \"name\": \"project-notes.txt\",\n    \"folder_id\": 2,\n    \"path\": \"/Documents/project-notes.txt\",\n    \"size_bytes\": 3126,\n    \"sha256\": \"60a3eb09d9713be2efab1d4d554eb20d26ecbaec5c0c1dc4eaaf0bf2bd018457\",\n    \"created_at\": \"2026-11-07T10:01:24.754Z\",\n    \"updated_at\": \"2026-11-07T10:01:24.830Z\",\n    \"uploader\": {\n      \"id\": 1,\n      \"username\": \"asep\"\n    },\n    \"current_version\": {\n      \"id\": 3,\n      \"version_number\": 3,\n      \"created_at\": \"2026-11-07T10:01:24.825Z\"\n    },\n    \"protection\": {\n      \"is_protected\": true,\n      \"verification_status\": \"verified\",\n      \"verified_at\": \"2026-11-07T10:01:24.836Z\",\n      \"compression_algorithm\": \"zstd\",\n      \"stored_size_bytes\": 102,\n      \"saved_bytes\": 3024,\n      \"compression_ratio\": 30.647\n    }\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/",
+                "description": "Adds checksum, uploader, current version and protection. Protection describes the latest content, not any older backup.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Download File",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{file_id}}/download/",
+            "description": "Binary attachment. In Postman use Save Response / Save to file. Missing primary content fails without repairing it.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Attachment header\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"attachment\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Download File",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/download/",
+                "description": "Binary attachment. In Postman use Save Response / Save to file. Missing primary content fails without repairing it.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/octet-stream"
+                },
+                {
+                  "key": "Content-Disposition",
+                  "value": "attachment; filename=\"example.txt\""
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"response_type\": \"binary\",\n  \"actual_status\": 200,\n  \"actual_content_type\": \"application/octet-stream\",\n  \"actual_body\": \"File attachment bytes.\",\n  \"note\": \"This JSON describes a non JSON response. It is not the body returned by the backend.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/download/",
+                "description": "Binary attachment. In Postman use Save Response / Save to file. Missing primary content fails without repairing it.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to download this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Download Selected Files",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/files/download/",
+            "description": "Download selected owned active files. This endpoint also accepts optional folder_ids for recursive folder ZIPs. At least one selected item is required; positive JSON integers only. Preserves user-root-relative paths, empty directories, and deduplicates overlaps. No deleted/history/backup/untracked content or automatic repair.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"file_ids\": {{download_file_ids}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Attachment header\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"attachment\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Download Selected Files",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/download/",
+                "description": "Download selected owned active files. This endpoint also accepts optional folder_ids for recursive folder ZIPs. At least one selected item is required; positive JSON integers only. Preserves user-root-relative paths, empty directories, and deduplicates overlaps. No deleted/history/backup/untracked content or automatic repair.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"file_ids\": {{download_file_ids}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/zip"
+                },
+                {
+                  "key": "Content-Disposition",
+                  "value": "attachment; filename=\"example.zip\""
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"response_type\": \"binary\",\n  \"actual_status\": 200,\n  \"actual_content_type\": \"application/zip\",\n  \"actual_body\": \"File attachment bytes.\",\n  \"note\": \"This JSON describes a non JSON response. It is not the body returned by the backend.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/download/",
+                "description": "Download selected owned active files. This endpoint also accepts optional folder_ids for recursive folder ZIPs. At least one selected item is required; positive JSON integers only. Preserves user-root-relative paths, empty directories, and deduplicates overlaps. No deleted/history/backup/untracked content or automatic repair.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"file_ids\": {{download_file_ids}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to download your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Download Selected Files And Folder",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/files/download/",
+            "description": "Read-only archive preparation: recursively download Documents and its selected immediate files. Overlapping selections appear once. Empty subdirectories are included; paths remain relative to Home. No content or recovery state is modified.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"file_ids\": {{download_file_ids}}, \"folder_ids\": [{{documents_folder_id}}]}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Attachment header\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"attachment\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Download Selected Files And Folder",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/download/",
+                "description": "Read-only archive preparation: recursively download Documents and its selected immediate files. Overlapping selections appear once. Empty subdirectories are included; paths remain relative to Home. No content or recovery state is modified.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"file_ids\": {{download_file_ids}}, \"folder_ids\": [{{documents_folder_id}}]}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/zip"
+                },
+                {
+                  "key": "Content-Disposition",
+                  "value": "attachment; filename=\"example.zip\""
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"response_type\": \"binary\",\n  \"actual_status\": 200,\n  \"actual_content_type\": \"application/zip\",\n  \"actual_body\": \"File attachment bytes.\",\n  \"note\": \"This JSON describes a non JSON response. It is not the body returned by the backend.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/download/",
+                "description": "Read-only archive preparation: recursively download Documents and its selected immediate files. Overlapping selections appear once. Empty subdirectories are included; paths remain relative to Home. No content or recovery state is modified.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"file_ids\": {{download_file_ids}}, \"folder_ids\": [{{documents_folder_id}}]}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to download your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Upload File",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/files/",
+            "description": "Multipart exactly one file; optional positive folder_id. Set upload_file_path to samples/upload-v1.txt. Let Postman set Content-Type/boundary. Upload saves content/history then attempts verification; non-null warning means saved but unprotected.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{upload_file_path}}"
+                },
+                {
+                  "key": "folder_id",
+                  "type": "text",
+                  "value": "{{test_folder_id}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"test_file_id\", pm.response.json().file.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Upload File",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/files/",
+                "description": "Multipart exactly one file; optional positive folder_id. Set upload_file_path to samples/upload-v1.txt. Let Postman set Content-Type/boundary. Upload saves content/history then attempts verification; non-null warning means saved but unprotected.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "{{upload_file_path}}"
+                    },
+                    {
+                      "key": "folder_id",
+                      "type": "text",
+                      "value": "{{test_folder_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 9,\n    \"name\": \"upload-v1.txt\",\n    \"folder_id\": 8,\n    \"path\": \"/Postman API 1794045685383/upload-v1.txt\",\n    \"size_bytes\": 48,\n    \"sha256\": \"e05f1f7081e8c2c3d6ddb1500f71f84b8913108c810d1a849d6bba1045c8e654\",\n    \"created_at\": \"2026-11-07T10:01:25.855Z\",\n    \"updated_at\": \"2026-11-07T10:01:25.855Z\"\n  },\n  \"warning\": null\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/files/",
+                "description": "Multipart exactly one file; optional positive folder_id. Set upload_file_path to samples/upload-v1.txt. Let Postman set Content-Type/boundary. Upload saves content/history then attempts verification; non-null warning means saved but unprotected.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "{{upload_file_path}}"
+                    },
+                    {
+                      "key": "folder_id",
+                      "type": "text",
+                      "value": "{{test_folder_id}}"
+                    }
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Upload Keep Both",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/files/",
+            "description": "Upload the SAME original filename/content with conflict_action=keep_both. Chooses an available suffixed name; does not overwrite the first file.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{upload_file_path}}"
+                },
+                {
+                  "key": "folder_id",
+                  "type": "text",
+                  "value": "{{test_folder_id}}"
+                },
+                {
+                  "key": "conflict_action",
+                  "type": "text",
+                  "value": "keep_both"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", function () { pm.response.to.have.status(201); });",
+                  "if (pm.response.code === 201) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });",
+                  "if (pm.response.code === 201) {",
+                  "pm.environment.set(\"test_keep_both_id\", pm.response.json().file.id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Upload Keep Both",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/files/",
+                "description": "Upload the SAME original filename/content with conflict_action=keep_both. Chooses an available suffixed name; does not overwrite the first file.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "{{upload_file_path}}"
+                    },
+                    {
+                      "key": "folder_id",
+                      "type": "text",
+                      "value": "{{test_folder_id}}"
+                    },
+                    {
+                      "key": "conflict_action",
+                      "type": "text",
+                      "value": "keep_both"
+                    }
+                  ]
+                }
+              },
+              "status": "Created",
+              "code": 201,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 10,\n    \"name\": \"upload-v1 (1).txt\",\n    \"folder_id\": 8,\n    \"path\": \"/Postman API 1794045685383/upload-v1 (1).txt\",\n    \"size_bytes\": 48,\n    \"sha256\": \"e05f1f7081e8c2c3d6ddb1500f71f84b8913108c810d1a849d6bba1045c8e654\",\n    \"created_at\": \"2026-11-07T10:01:25.890Z\",\n    \"updated_at\": \"2026-11-07T10:01:25.890Z\"\n  },\n  \"warning\": null\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/files/",
+                "description": "Upload the SAME original filename/content with conflict_action=keep_both. Chooses an available suffixed name; does not overwrite the first file.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "{{upload_file_path}}"
+                    },
+                    {
+                      "key": "folder_id",
+                      "type": "text",
+                      "value": "{{test_folder_id}}"
+                    },
+                    {
+                      "key": "conflict_action",
+                      "type": "text",
+                      "value": "keep_both"
+                    }
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view your files.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Replace File",
+          "request": {
+            "method": "PUT",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{test_file_id}}/content/",
+            "description": "Multipart exactly one file with the COMPLETE replacement bytes. replacement_file_path points to samples/upload-v2.txt. Preserves identity/name and adds reverse-delta history. Non-null warning means content saved but protection unconfirmed.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "{{replacement_file_path}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Replace File",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/content/",
+                "description": "Multipart exactly one file with the COMPLETE replacement bytes. replacement_file_path points to samples/upload-v2.txt. Preserves identity/name and adds reverse-delta history. Non-null warning means content saved but protection unconfirmed.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "{{replacement_file_path}}"
+                    }
+                  ]
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 9,\n    \"name\": \"upload-v1.txt\",\n    \"folder_id\": 8,\n    \"path\": \"/Postman API 1794045685383/upload-v1.txt\",\n    \"size_bytes\": 52,\n    \"sha256\": \"3762ede3585a4ead2855af25247348dc6a5fc748a0b5156abee3e6983014597b\",\n    \"created_at\": \"2026-11-07T10:01:25.855Z\",\n    \"updated_at\": \"2026-11-07T10:01:25.953Z\"\n  },\n  \"warning\": null\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "PUT",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/content/",
+                "description": "Multipart exactly one file with the COMPLETE replacement bytes. replacement_file_path points to samples/upload-v2.txt. Preserves identity/name and adds reverse-delta history. Non-null warning means content saved but protection unconfirmed.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "formdata",
+                  "formdata": [
+                    {
+                      "key": "file",
+                      "type": "file",
+                      "src": "{{replacement_file_path}}"
+                    }
+                  ]
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to replace this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Rename File",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/files/{{test_file_id}}/",
+            "description": "Send ONLY name. Rename and move cannot be combined in one PATCH. Ownership comes from session.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"postman-renamed-{{run_tag}}.txt\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Rename File",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "Send ONLY name. Rename and move cannot be combined in one PATCH. Ownership comes from session.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"postman-renamed-{{run_tag}}.txt\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 9,\n    \"name\": \"postman-renamed-1794045685383.txt\",\n    \"folder_id\": 8,\n    \"path\": \"/Postman API 1794045685383/postman-renamed-1794045685383.txt\",\n    \"size_bytes\": 52,\n    \"sha256\": \"3762ede3585a4ead2855af25247348dc6a5fc748a0b5156abee3e6983014597b\",\n    \"created_at\": \"2026-11-07T10:01:25.855Z\",\n    \"updated_at\": \"2026-11-07T10:01:25.988Z\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "Send ONLY name. Rename and move cannot be combined in one PATCH. Ownership comes from session.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"postman-renamed-{{run_tag}}.txt\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Move File",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/files/{{test_file_id}}/",
+            "description": "Send ONLY folder_id as positive integer. Destination must belong to this session user.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\"folder_id\": {{test_destination_id}}}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Move File",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "Send ONLY folder_id as positive integer. Destination must belong to this session user.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"folder_id\": {{test_destination_id}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 9,\n    \"name\": \"postman-renamed-1794045685383.txt\",\n    \"folder_id\": 9,\n    \"path\": \"/Postman API 1794045685383/Destination/postman-renamed-1794045685383.txt\",\n    \"size_bytes\": 52,\n    \"sha256\": \"3762ede3585a4ead2855af25247348dc6a5fc748a0b5156abee3e6983014597b\",\n    \"created_at\": \"2026-11-07T10:01:25.855Z\",\n    \"updated_at\": \"2026-11-07T10:01:26.015Z\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "Send ONLY folder_id as positive integer. Destination must belong to this session user.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\"folder_id\": {{test_destination_id}}}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Move File To Root",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/files/{{test_file_id}}/",
+            "description": "folder_id=null moves to the user storage root. This request operates only on the new test file.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"folder_id\": null\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Move File To Root",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "folder_id=null moves to the user storage root. This request operates only on the new test file.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"folder_id\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 9,\n    \"name\": \"postman-renamed-1794045685383.txt\",\n    \"folder_id\": null,\n    \"path\": \"/postman-renamed-1794045685383.txt\",\n    \"size_bytes\": 52,\n    \"sha256\": \"3762ede3585a4ead2855af25247348dc6a5fc748a0b5156abee3e6983014597b\",\n    \"created_at\": \"2026-11-07T10:01:25.855Z\",\n    \"updated_at\": \"2026-11-07T10:01:26.040Z\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "PATCH",
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json"
+                  }
+                ],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "folder_id=null moves to the user storage root. This request operates only on the new test file.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"folder_id\": null\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Delete File",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{test_file_id}}/",
+            "description": "No body. Removes active listing, retains bytes and metadata for allowed deleted-file recovery. The next request restores this test file; do not substitute a valuable file ID.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 204\", function () { pm.response.to.have.status(204); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Delete File",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "No body. Removes active listing, retains bytes and metadata for allowed deleted-file recovery. The next request restores this test file; do not substitute a valuable file ID.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+              },
+              "status": "No Content",
+              "code": 204,
+              "header": [],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"response_type\": \"empty\",\n  \"actual_status\": 204,\n  \"actual_content_type\": null,\n  \"actual_body\": \"No response body.\",\n  \"note\": \"This JSON describes a non JSON response. It is not the body returned by the backend.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "DELETE",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/",
+                "description": "No body. Removes active listing, retains bytes and metadata for allowed deleted-file recovery. The next request restores this test file; do not substitute a valuable file ID.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Restore File",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{test_file_id}}/restore/",
+            "description": "No body. Restores original folder/name if available. Conflicts keep retained bytes untouched. Provisionally only ONE successful restore per file lifetime. No trash listing/purge or history-rollback route.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (String(pm.environment.get(\"allow_mutations\")) !== \"true\") {",
+                  "    console.log(\"Request skipped: allow_mutations is not true.\");",
+                  "    pm.execution.skipRequest();",
+                  "}"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains file\", function () { pm.expect(pm.response.json()).to.have.property(\"file\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Restore File",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/restore/",
+                "description": "No body. Restores original folder/name if available. Conflicts keep retained bytes untouched. Provisionally only ONE successful restore per file lifetime. No trash listing/purge or history-rollback route.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 9,\n    \"name\": \"postman-renamed-1794045685383.txt\",\n    \"folder_id\": null,\n    \"path\": \"/postman-renamed-1794045685383.txt\",\n    \"size_bytes\": 52,\n    \"sha256\": \"3762ede3585a4ead2855af25247348dc6a5fc748a0b5156abee3e6983014597b\",\n    \"created_at\": \"2026-11-07T10:01:25.855Z\",\n    \"updated_at\": \"2026-11-07T10:01:26.085Z\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{test_file_id}}/restore/",
+                "description": "No body. Restores original folder/name if available. Conflicts keep retained bytes untouched. Provisionally only ONE successful restore per file lifetime. No trash listing/purge or history-rollback route.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to recover this file.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Versions",
+      "description": "Latest full file stays on primary storage. Older revisions reconstruct through compressed reverse xdelta3 deltas and SHA-256 verification. No historical rollback route exists.",
+      "item": [
+        {
+          "name": "File Versions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{file_id}}/versions/",
+            "description": "Newest first. version_id for download is a row ID, not version_number. Saves an older version_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains versions\", function () { pm.expect(pm.response.json()).to.have.property(\"versions\"); });",
+                  "if (pm.response.code === 200) {",
+                  "",
+                  "const rows = pm.response.json().versions;",
+                  "const older = rows.find(x => !x.is_current);",
+                  "pm.test(\"Historical version exists\", () => pm.expect(older).to.be.an(\"object\"));",
+                  "if (older) pm.environment.set(\"version_id\", older.id);",
+                  "",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "File Versions",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/versions/",
+                "description": "Newest first. version_id for download is a row ID, not version_number. Saves an older version_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"file\": {\n    \"id\": 1,\n    \"name\": \"project-notes.txt\",\n    \"folder_id\": 2,\n    \"path\": \"/Documents/project-notes.txt\"\n  },\n  \"version_count\": 3,\n  \"versions\": [\n    {\n      \"id\": 3,\n      \"version_number\": 3,\n      \"previous_version_id\": 2,\n      \"size_bytes\": 3126,\n      \"sha256\": \"60a3eb09d9713be2efab1d4d554eb20d26ecbaec5c0c1dc4eaaf0bf2bd018457\",\n      \"created_at\": \"2026-11-07T10:01:24.825Z\",\n      \"is_current\": true\n    },\n    {\n      \"id\": 2,\n      \"version_number\": 2,\n      \"previous_version_id\": 1,\n      \"size_bytes\": 3126,\n      \"sha256\": \"23a17d93e981590ae20f03f6d85e8a0dd6f12ffa3133beab3ec4345ff294cbf2\",\n      \"created_at\": \"2026-11-07T10:01:24.786Z\",\n      \"is_current\": false\n    },\n    {\n      \"id\": 1,\n      \"version_number\": 1,\n      \"previous_version_id\": null,\n      \"size_bytes\": 3126,\n      \"sha256\": \"8b1511905e8a7caf49a5a6bb1d66d29275b07481e0ccd858c0bc4740aa24941f\",\n      \"created_at\": \"2026-11-07T10:01:24.754Z\",\n      \"is_current\": false\n    }\n  ]\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/versions/",
+                "description": "Newest first. version_id for download is a row ID, not version_number. Saves an older version_id.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to view this file's history.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "Download Version",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/files/{{file_id}}/versions/{{version_id}}/download/",
+            "description": "Streams reconstructed historical bytes, checked against recorded SHA-256. Filename is the current file name. No primary repair or rollback.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "pm.test(\"Attachment header\", function () { pm.expect(pm.response.headers.get(\"Content-Disposition\")).to.include(\"attachment\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Download Version",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/versions/{{version_id}}/download/",
+                "description": "Streams reconstructed historical bytes, checked against recorded SHA-256. Filename is the current file name. No primary repair or rollback.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/octet-stream"
+                },
+                {
+                  "key": "Content-Disposition",
+                  "value": "attachment; filename=\"example.txt\""
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"documentation_only\": true,\n  \"response_type\": \"binary\",\n  \"actual_status\": 200,\n  \"actual_content_type\": \"application/octet-stream\",\n  \"actual_body\": \"File attachment bytes.\",\n  \"note\": \"This JSON describes a non JSON response. It is not the body returned by the backend.\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Unauthorized",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/files/{{file_id}}/versions/{{version_id}}/download/",
+                "description": "Streams reconstructed historical bytes, checked against recorded SHA-256. Filename is the current file name. No primary repair or rollback.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior.\n\nSaved non JSON responses use JSON documentation summaries marked documentation_only. Actual downloads remain binary, CSRF errors can be HTML, and DELETE success remains an empty 204."
+              },
+              "status": "Unauthorized",
+              "code": 401,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"error\": \"Please sign in to download this version.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "description": "Whole-NAS protection, compression and filesystem metrics, plus separate CPU, RAM and uptime.",
+      "item": [
+        {
+          "name": "Storage Summary",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/dashboard/",
+            "description": "Whole-NAS active-file protection and compression, containing-filesystem disk usage and up to three owner-only unprotected preview entries. Unknown measurements are null with unavailable status. Integrity check results are not measured. Authentication required."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains storage\", function () { pm.expect(pm.response.json()).to.have.property(\"storage\"); });",
+                  "if (pm.response.code === 200) pm.test(\"Protection and compression totals are consistent\", function () { const data = pm.response.json(); pm.expect(data.scope).to.equal(\"nas\"); if (data.protection.status === \"ok\") { pm.expect(data.protection.protected_bytes + data.protection.unprotected_bytes).to.equal(data.protection.total_bytes); pm.expect(data.compression.original_bytes - data.compression.redundancy_bytes).to.equal(data.compression.space_saved_bytes); pm.expect(data.unprotected.preview.length).to.be.at.most(3); } else { pm.expect(data.protection.status).to.equal(\"unavailable\"); pm.expect(data.protection.percentage).to.equal(null); } });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Storage Summary",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/dashboard/",
+                "description": "Whole-NAS active-file protection and compression, containing-filesystem disk usage and up to three owner-only unprotected preview entries. Unknown measurements are null with unavailable status. Integrity check results are not measured. Authentication required."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"scope\": \"nas\",\n  \"generated_at\": \"2026-11-07T10:01:26.146286+00:00\",\n  \"message\": \"Hello, asep. 1 file needs attention.\",\n  \"storage\": {\n    \"primary\": {\n      \"configured\": true,\n      \"available\": true,\n      \"path\": \"/example/local/primary\",\n      \"total_bytes\": 1000000,\n      \"used_bytes\": 250000,\n      \"free_bytes\": 750000,\n      \"used_percent\": 25\n    },\n    \"redundancy\": {\n      \"configured\": true,\n      \"available\": true,\n      \"path\": \"/example/local/redundancy\",\n      \"total_bytes\": 1000000,\n      \"used_bytes\": 250000,\n      \"free_bytes\": 750000,\n      \"used_percent\": 25\n    }\n  },\n  \"state\": \"needs_attention\",\n  \"protection\": {\n    \"total_bytes\": 200,\n    \"percentage\": 70,\n    \"protected_bytes\": 140,\n    \"unprotected_bytes\": 60,\n    \"total_file_count\": 3,\n    \"protected_file_count\": 2,\n    \"unprotected_file_count\": 1,\n    \"status\": \"ok\"\n  },\n  \"compression\": {\n    \"original_bytes\": 140,\n    \"redundancy_bytes\": 90,\n    \"space_saved_bytes\": 50,\n    \"ratio\": 1.556,\n    \"status\": \"ok\"\n  },\n  \"unprotected\": {\n    \"global_file_count\": 1,\n    \"accessible_file_count\": 1,\n    \"preview\": [\n      {\n        \"id\": 3,\n        \"name\": \"sample.txt\",\n        \"extension\": \"txt\",\n        \"size_bytes\": 60,\n        \"verification_status\": \"missing\"\n      }\n    ]\n  },\n  \"integrity\": {\n    \"last_completed_at\": null,\n    \"last_result\": null,\n    \"error_count\": null,\n    \"status\": \"not_measured\"\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/dashboard/",
+                "description": "Whole-NAS active-file protection and compression, containing-filesystem disk usage and up to three owner-only unprotected preview entries. Unknown measurements are null with unavailable status. Integrity check results are not measured. Authentication required."
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        },
+        {
+          "name": "System Metrics",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/api/dashboard/system/",
+            "description": "CPU, RAM, server uptime since OS boot and existing monitoring-module uptime. Collection errors return HTTP 503."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains system\", function () { pm.expect(pm.response.json()).to.have.property(\"system\"); });",
+                  "if (pm.response.code === 200) pm.test(\"Server uptime is nonnegative\", function () { pm.expect(pm.response.json().system.uptime_seconds).to.be.at.least(0); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "System Metrics",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/dashboard/system/",
+                "description": "CPU, RAM, server uptime since OS boot and existing monitoring-module uptime. Collection errors return HTTP 503."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"scope\": \"nas\",\n  \"generated_at\": \"2026-11-06T00:00:00+00:00\",\n  \"system\": {\n    \"cpu_percent\": 12,\n    \"ram_used_bytes\": 8000000,\n    \"ram_total_bytes\": 32000000,\n    \"ram_percent\": 25,\n    \"process_uptime_seconds\": 60,\n    \"uptime_seconds\": 86400\n  }\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "GET",
+                "header": [],
+                "url": "{{base_url}}/api/dashboard/system/",
+                "description": "CPU, RAM, server uptime since OS boot and existing monitoring-module uptime. Collection errors return HTTP 503."
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Session",
+      "description": "Ends only the Postman session. Run last.",
+      "item": [
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/api/logout/",
+            "description": "No body; requires session and CSRF. A later request needs login again.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", function () { pm.response.to.have.status(200); });",
+                  "if (pm.response.code === 200) pm.test(\"Response contains message\", function () { pm.expect(pm.response.json()).to.have.property(\"message\"); });"
+                ]
+              }
+            }
+          ],
+          "response": [
+            {
+              "name": "Logout",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/logout/",
+                "description": "No body; requires session and CSRF. A later request needs login again.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "OK",
+              "code": 200,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"message\": \"Logout successful\"\n}",
+              "_postman_previewlanguage": "json"
+            },
+            {
+              "name": "Forbidden",
+              "originalRequest": {
+                "method": "POST",
+                "header": [],
+                "url": "{{base_url}}/api/logout/",
+                "description": "No body; requires session and CSRF. A later request needs login again.\n\n### Failure handling\n`401`: no Files session / invalid account credentials. `403`: CSRF failure or denied access (may be HTML). `400`: invalid input, name conflict or unavailable restore. `404`: missing/inaccessible resource. `405`: unsupported method. Storage operations can return `503` (unavailable/uncertain outcome) or `507` (insufficient capacity). Replacement also returns `415` for a wrong content type. Inspect content type before decoding JSON; downloads and `204` are not JSON. Account/Dashboard anonymous requests use `403` under the current session policy. See docs/files-api.md for operation-specific behavior."
+              },
+              "status": "Forbidden",
+              "code": 403,
+              "header": [
+                {
+                  "key": "Content-Type",
+                  "value": "application/json"
+                }
+              ],
+              "cookie": [],
+              "body": "{\n  \"detail\": \"Authentication credentials were not provided.\"\n}",
+              "_postman_previewlanguage": "json"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
